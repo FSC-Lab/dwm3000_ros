@@ -46,7 +46,7 @@ const ANTENNA_DELAY: u16 = match option_env!("UWB_ANTENNA_DELAY") {
     None => 16385,
 };
 /// Time from the reception of a frame to the transmission of its answer.
-const REPLY_DELAY_US: u32 = 2000;
+const REPLY_DELAY_US: u32 = 3000;
 const STATUS_PERIOD_US: u64 = 1_000_000;
 /// The module starts again after this time without a working radio. In this
 /// time its status frames tell the host about the failure.
@@ -147,7 +147,7 @@ fn main() -> ! {
         rx_antenna_delay: ANTENNA_DELAY,
         reply_delay_us: REPLY_DELAY_US,
     });
-    let mut radio = Dw3000Radio::new(spi, ANTENNA_DELAY, delay).ok();
+    let mut radio = Dw3000Radio::new(spi, ANTENNA_DELAY, REPLY_DELAY_US / 2, delay).ok();
     if let Some(active) = radio.as_mut() {
         let fast = active
             .bus()

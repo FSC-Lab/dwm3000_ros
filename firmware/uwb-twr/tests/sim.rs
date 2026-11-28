@@ -473,6 +473,39 @@ fn late_final_frame_gives_tx_late() {
 }
 
 #[test]
+fn idle_module_starts_its_receiver_again() {
+    let mut a = Module::new(0x10, 0.0, 0, 2000);
+    assert!(a.node.on_tick(&mut a.radio, 500_000).unwrap().is_none());
+    assert_eq!(a.radio.listens, 0);
+    assert!(a.node.on_tick(&mut a.radio, 1_000_000).unwrap().is_none());
+    assert_eq!(a.radio.listens, 1);
+    assert!(a.node.on_tick(&mut a.radio, 1_500_000).unwrap().is_none());
+    assert_eq!(a.radio.listens, 1);
+
+    // An event is activity: the next start is one second after it.
+    let other = Frame {
+        seq: 1,
+        dest: 0x99,
+        src: 0x20,
+        kind: Kind::Final,
+    };
+    let event = Event::Frame {
+        data: &other.encode(),
+        rx_time: 0,
+    };
+    assert!(a
+        .node
+        .on_event(&mut a.radio, event, 1_900_000)
+        .unwrap()
+        .is_none());
+    assert_eq!(a.radio.listens, 2);
+    assert!(a.node.on_tick(&mut a.radio, 2_500_000).unwrap().is_none());
+    assert_eq!(a.radio.listens, 2);
+    assert!(a.node.on_tick(&mut a.radio, 2_900_000).unwrap().is_none());
+    assert_eq!(a.radio.listens, 3);
+}
+
+#[test]
 fn guard_ends_an_exchange_when_the_radio_gives_no_event() {
     let request = RangeRequest {
         request_id: 5,

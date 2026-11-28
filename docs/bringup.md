@@ -15,7 +15,7 @@ has not run on a board. Do these checks in sequence with the first two modules.
    responder does not answer or that the initiator does not hear it.
 3. **Reply delay.** Look at `failed: tx_late` and `failed: no_report` with
    `double_sided: true`. If they occur, a module cannot prepare its answer in
-   `REPLY_DELAY_US` (2 ms, `firmware/uwb-node/src/main.rs`). Increase the value
+   `REPLY_DELAY_US` (3 ms, `firmware/uwb-node/src/main.rs`). Increase the value
    on all modules, or increase `SPI_RUN_MHZ`.
 4. **Sign of the clock offset.** Record `uwb/range_detail` in double-sided mode
    with the modules at a fixed distance. Calculate the single-sided range from

@@ -32,6 +32,9 @@ const DTU_PER_US: u64 = 63_898;
 const TIME_MASK: u64 = (1 << 40) - 1;
 /// The radio ignores the 9 low bits of the start time of a transmission.
 const START_TIME_MASK: u64 = !0x1FF;
+/// A module that listens starts its receiver again after this time without
+/// an event [us].
+const LISTEN_REFRESH_US: u64 = 1_000_000;
 /// Time for one frame on the air and the margin of the response timeout.
 const RESPONSE_MARGIN_US: u32 = 1500;
 
@@ -158,6 +161,8 @@ pub struct Node {
     polls_answered: u32,
     ranges_ok: u32,
     ranges_failed: u32,
+    /// Time of the last event or request [us].
+    active_us: u64,
 }
 
 impl Node {
@@ -170,6 +175,7 @@ impl Node {
             polls_answered: 0,
             ranges_ok: 0,
             ranges_failed: 0,
+            active_us: 0,
         }
     }
 
@@ -212,6 +218,7 @@ impl Node {
         ) {
             self.ranges_failed += 1;
         }
+        self.active_us = now_us;
         self.seq = self.seq.wrapping_add(1);
         let report = RangeReport {
             request_id: request.request_id,
@@ -247,6 +254,7 @@ impl Node {
         event: Event<'_>,
         now_us: u64,
     ) -> Result<Option<RangeReport>, R::Error> {
+        self.active_us = now_us;
         let frame = match event {
             Event::Frame { data, rx_time } => air::Frame::decode(data)
                 .filter(|frame| frame.dest == self.cfg.address)
@@ -369,7 +377,17 @@ impl Node {
         now_us: u64,
     ) -> Result<Option<RangeReport>, R::Error> {
         let since_us = match self.state {
-            State::Listening => return Ok(None),
+            State::Listening => {
+                // A receiver that stopped without an event (for example
+                // after a transmission that the radio did not start) would
+                // make the module deaf. Start it again when nothing came
+                // for some time.
+                if now_us.saturating_sub(self.active_us) >= LISTEN_REFRESH_US {
+                    self.active_us = now_us;
+                    radio.listen()?;
+                }
+                return Ok(None);
+            }
             State::AwaitResp { since_us, .. }
             | State::AwaitReport { since_us, .. }
             | State::AwaitFinal { since_us, .. } => since_us,

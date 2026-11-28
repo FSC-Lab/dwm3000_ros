@@ -20,6 +20,11 @@ pub const MAX_RX: usize = 32;
 /// Transmit power setting of the flight-tested firmware (channel 5).
 const TX_POWER: u32 = 0xFDFD_FDFD;
 
+const PREAMBLE_THRESHOLD: u32 = 0xAF5F_584C;
+const PAC_8_SYMBOLS: u8 = 0;
+/// Value of the state register when a delayed transmission did not start.
+const PMSC_STATE_TX_ERROR: u8 = 0x0D;
+
 /// The same radio settings as the flight-tested firmware: channel 5, 128
 /// preamble symbols, preamble code 9, Decawave SFD, 6.8 Mbit/s.
 fn radio_config() -> Config {
@@ -69,7 +74,15 @@ pub struct Fault;
 impl<SPI: SpiDevice> Dw3000Radio<SPI> {
     /// Sets up the chip. Fails if the chip does not answer or its set-up
     /// fails.
-    pub fn new(spi: SPI, antenna_delay: u16, delay: impl DelayNs) -> Result<Self, Fault> {
+    ///
+    /// `rx_after_tx_us` is the time from the end of a transmission to the
+    /// start of the receiver. It must be less than the time to the answer.
+    pub fn new(
+        spi: SPI,
+        antenna_delay: u16,
+        rx_after_tx_us: u32,
+        delay: impl DelayNs,
+    ) -> Result<Self, Fault> {
         let config = radio_config();
         let dw = DW3000::new(spi).init().map_err(|_| Fault)?;
         let mut dw = dw.config(config, delay).map_err(|_| Fault)?;
@@ -80,10 +93,22 @@ impl<SPI: SpiDevice> Dw3000Radio<SPI> {
             .tx_power()
             .write(|w| w.value(TX_POWER))
             .map_err(|_| Fault)?;
-        // The receiver starts immediately after a transmission.
+        // The driver sets the receiver for frames without data. These are
+        // the values of the flight-tested firmware: the preamble detection
+        // threshold for frames with data, and a preamble acquisition chunk
+        // of 8 symbols.
+        dw.ll()
+            .dtune3()
+            .write(|w| w.value(PREAMBLE_THRESHOLD))
+            .map_err(|_| Fault)?;
+        dw.ll()
+            .dtune0()
+            .modify(|_, w| w.pac(PAC_8_SYMBOLS))
+            .map_err(|_| Fault)?;
+        // A receiver that starts long before the answer finds noise.
         dw.ll()
             .ack_resp()
-            .modify(|_, w| w.w4r_tim(0))
+            .modify(|_, w| w.w4r_tim(rx_after_tx_us))
             .map_err(|_| Fault)?;
         dw.ll()
             .sys_cfg()
@@ -240,18 +265,23 @@ impl<SPI: SpiDevice> Radio for Dw3000Radio<SPI> {
                 self.dw
                     .fast_cmd(FastCommand::CMD_DTX_W4R)
                     .map_err(|_| Fault)?;
-                // The chip sets this flag if the start time is less than a
+                // The chip sets the flag if the start time is less than a
                 // half period of its clock in the future, that is, in the
-                // past.
-                if self
+                // past. The state shows a transmission that did not start
+                // for a different cause.
+                let warned = self
                     .dw
                     .ll()
                     .sys_status()
                     .read()
                     .map_err(|_| Fault)?
                     .hpdwarn()
-                    != 0
-                {
+                    != 0;
+                let state = self.dw.ll().sys_state().read().map_err(|_| Fault)?;
+                let stopped = state.pmsc_state() == PMSC_STATE_TX_ERROR
+                    && state.tx_state() == 0
+                    && state.rx_state() == 0;
+                if warned || stopped {
                     self.dw.force_idle().map_err(|_| Fault)?;
                     return Ok(false);
                 }
