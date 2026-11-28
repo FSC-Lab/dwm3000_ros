@@ -1,0 +1,4 @@
+# Google style, as the code is written. Include blocks keep their grouping
+# (Google would merge and regroup them).
+BasedOnStyle: Google
+IncludeBlocks: Preserve

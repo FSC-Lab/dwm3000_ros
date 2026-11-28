@@ -1,0 +1,50 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: check-yaml
+      - id: check-toml
+      # The golden frames are test vectors: no hook may change their bytes.
+      - id: end-of-file-fixer
+        exclude: ^protocol/golden_frames\.txt$
+      - id: trailing-whitespace
+        exclude: ^protocol/golden_frames\.txt$
+
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v20.1.0
+    hooks:
+      - id: clang-format
+        types_or: [c++, c]
+
+  # The two crates in firmware/ are separate on purpose (host and Xtensa
+  # targets), so there is no workspace and each crate is linted by itself.
+  - repo: local
+    hooks:
+      - id: rustfmt
+        name: rustfmt
+        # rustfmt, not cargo fmt: it needs no manifest and no esp toolchain.
+        entry: rustfmt --check --edition 2021
+        language: system
+        types: [rust]
+      - id: clippy-uwb-twr
+        name: cargo clippy (uwb-twr)
+        entry: cargo clippy --manifest-path firmware/uwb-twr/Cargo.toml --all-targets -- -D warnings
+        language: system
+        files: ^firmware/uwb-twr/
+        pass_filenames: false
+      - id: clippy-uwb-node
+        name: cargo clippy (uwb-node)
+        # Needs the esp toolchain (espup) and is skipped without it. The crate
+        # is no_std/no_main, so --all-targets (a test harness) cannot build.
+        # uwb-twr is a dependency, so its changes are checked here too.
+        entry: >-
+          bash -c 'cd firmware/uwb-node || exit 1;
+          if ! rustup toolchain list 2>/dev/null | grep -q "^esp"; then
+          echo "esp toolchain not installed: uwb-node is not checked"; exit 0; fi;
+          UWB_ADDRESS="${UWB_ADDRESS:-0x10}" cargo clippy -- -D warnings'
+        language: system
+        files: ^firmware/
+        pass_filenames: false
+        verbose: true
