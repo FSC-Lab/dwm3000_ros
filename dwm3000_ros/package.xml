@@ -2,16 +2,16 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>dwm3000_ros</name>
-  <version>0.0.2</version>
-  <description>DWM3000 ROS</description>
+  <version>0.1.0</version>
+  <description>ROS 2 driver of the DWM3000 UWB inter-vehicle ranging modules</description>
   <maintainer email="hellston20a@gmail.com">Hs293Go</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
-  <depend>fsc_serial</depend>
-  <depend>nanopb</depend>
+  <depend>diagnostic_updater</depend>
+  <depend>colosys_msgs</depend>
   <depend>dwm3000_msgs</depend>
-  <!-- The export tag contains other, unspecified, tags -->
+  <test_depend>ament_cmake_gtest</test_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

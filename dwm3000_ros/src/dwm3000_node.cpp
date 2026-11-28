@@ -1,0 +1,406 @@
+#include "dwm3000_ros/dwm3000_node.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <stdexcept>
+
+namespace dwm3000 {
+
+namespace {
+
+constexpr std::int64_t kNsPerUs = 1000;
+// A measurement time from the module clock must not be later than the
+// arrival of its report, or earlier than the arrival by more than this [ns].
+constexpr std::int64_t kMaxReportAgeNs = 500'000'000;
+// The diagnostics give a warning if no range came for this time [s].
+constexpr double kRangeStaleAfter = 1.0;
+// Constant of the DW3000 receive-level equation for a 64 MHz PRF [dB].
+constexpr double kPowerConstant = 121.7;
+
+const char* const kStatusNames[] = {"ok",        "no_response", "rx_error",
+                                    "bad_frame", "tx_late",     "no_report"};
+
+float ToDbm(double ratio) {
+  return ratio > 0.0
+             ? static_cast<float>(10.0 * std::log10(ratio) - kPowerConstant)
+             : std::numeric_limits<float>::quiet_NaN();
+}
+
+std::string Hex(std::uint16_t address) {
+  char text[8];
+  std::snprintf(text, sizeof text, "0x%02X", address);
+  return text;
+}
+
+}  // namespace
+
+Dwm3000Node::Dwm3000Node(const rclcpp::NodeOptions& options)
+    : rclcpp::Node("dwm3000", options), updater_(this) {
+  using IntList = std::vector<std::int64_t>;
+
+  vehicle_id_ = static_cast<int>(declare_parameter("vehicle_id", 0));
+  const auto port_names =
+      declare_parameter("ports", std::vector<std::string>{"/dev/ttyUSB0"});
+  baud_ = static_cast<int>(declare_parameter("baud", 115200));
+  const auto peer_ids = declare_parameter("peer_ids", IntList{});
+  const double rate = declare_parameter("rate", 20.0);
+  double_sided_ = declare_parameter("double_sided", true);
+  range_variance_ = declare_parameter("range_variance", 0.0);
+  max_range_ = declare_parameter("max_range", 200.0);
+
+  const auto addresses = declare_parameter("modules.addresses", IntList{});
+  const auto vehicles = declare_parameter("modules.vehicle_ids", IntList{});
+  const auto tags = declare_parameter("modules.tag_indices", IntList{});
+  auto offsets =
+      declare_parameter("modules.range_offsets", std::vector<double>{});
+  if (offsets.empty()) {
+    offsets.assign(addresses.size(), 0.0);
+  }
+  if (vehicles.size() != addresses.size() || tags.size() != addresses.size() ||
+      offsets.size() != addresses.size()) {
+    throw std::invalid_argument(
+        "the modules.* parameters must have the same length");
+  }
+  if (rate <= 0.0) {
+    throw std::invalid_argument("rate must be more than 0");
+  }
+  for (std::size_t i = 0; i < addresses.size(); ++i) {
+    const auto address = static_cast<std::uint16_t>(addresses[i]);
+    if (addresses[i] < 0 || addresses[i] > 0xFFFE || vehicles[i] < 0 ||
+        vehicles[i] > 255 || tags[i] < 0 || tags[i] > 255 ||
+        !modules_
+             .emplace(address, Module{static_cast<int>(vehicles[i]),
+                                      static_cast<int>(tags[i]), offsets[i]})
+             .second) {
+      throw std::invalid_argument("modules entry " + std::to_string(i) +
+                                  " is out of range or has a duplicate "
+                                  "address");
+    }
+    for (const std::int64_t peer : peer_ids) {
+      if (peer == vehicles[i]) {
+        targets_.push_back(address);
+      }
+    }
+  }
+
+  range_pub_ = create_publisher<colosys_msgs::msg::Range>(
+      "uwb/range", rclcpp::QoS(100).reliable());
+  detail_pub_ = create_publisher<dwm3000_msgs::msg::RangeDetail>(
+      "uwb/range_detail", rclcpp::QoS(100).reliable());
+
+  updater_.setHardwareID("dwm3000 vehicle " + std::to_string(vehicle_id_));
+  ports_.resize(port_names.size());
+  for (std::size_t i = 0; i < ports_.size(); ++i) {
+    updater_.add("UWB module on " + port_names[i],
+                 [this, i](diagnostic_updater::DiagnosticStatusWrapper& stat) {
+                   diagnose(i, stat);
+                 });
+    Device::Callbacks cbs;
+    cbs.now_ns = [this] { return get_clock()->now().nanoseconds(); };
+    cbs.on_frame = [this, i](const Frame& frame, std::int64_t rx_ns) {
+      onFrame(i, frame, rx_ns);
+    };
+    cbs.on_link = [this, i](bool up, const std::string& what) {
+      onLink(i, up, what);
+    };
+    // The callbacks wait for the lock, thus they see the device in place.
+    const std::lock_guard lock(mutex_);
+    ports_[i].name = port_names[i];
+    ports_[i].device = std::make_unique<Device>(
+        Device::Options{port_names[i], baud_, 1.0}, std::move(cbs));
+  }
+
+  if (targets_.empty()) {
+    RCLCPP_INFO(get_logger(),
+                "no module of a peer vehicle: the node only monitors its "
+                "modules");
+  } else {
+    timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate),
+                               [this] { tick(); });
+  }
+}
+
+Dwm3000Node::~Dwm3000Node() {
+  timer_.reset();
+  // The device threads use this object; stop them before the members go.
+  for (Port& port : ports_) {
+    port.device.reset();
+  }
+}
+
+void Dwm3000Node::onLink(std::size_t index, bool up, const std::string& what) {
+  const std::lock_guard lock(mutex_);
+  Port& port = ports_[index];
+  port.link_error = what;
+  port.address.reset();
+  port.local = false;
+  port.radio_ok = false;
+  port.compatible = false;
+  port.report_expected = false;
+  port.clock.reset();
+  if (pending_ == index) {
+    pending_.reset();
+  }
+  const std::string& name = port.name;
+  if (up) {
+    RCLCPP_INFO(get_logger(), "%s is open", name.c_str());
+  } else {
+    RCLCPP_WARN(get_logger(), "%s is down: %s", name.c_str(), what.c_str());
+  }
+}
+
+void Dwm3000Node::onFrame(std::size_t index, const Frame& frame,
+                          std::int64_t rx_ns) {
+  const std::lock_guard lock(mutex_);
+  Port& port = ports_[index];
+  // The send time of the module is before the first byte of the frame, thus
+  // the time of the frame on the wire is not transport delay.
+  const auto wire_ns =
+      static_cast<std::int64_t>(frame.wire_size) * 10'000'000'000LL / baud_;
+
+  if (frame.type == static_cast<std::uint8_t>(FrameType::kStatus)) {
+    const auto status = DecodeStatus(frame.payload);
+    if (!status) {
+      ++port.counters.undecodable;
+      return;
+    }
+    port.clock.update(
+        rx_ns - wire_ns,
+        static_cast<std::int64_t>(status->send_time_us) * kNsPerUs);
+    onStatus(port, *status);
+  } else if (frame.type == static_cast<std::uint8_t>(FrameType::kRangeReport)) {
+    const auto report = DecodeRangeReport(frame.payload);
+    if (!report) {
+      ++port.counters.undecodable;
+      return;
+    }
+    port.clock.update(
+        rx_ns - wire_ns,
+        static_cast<std::int64_t>(report->send_time_us) * kNsPerUs);
+    if (pending_ == index && report->request_id == port.last_request_id) {
+      pending_.reset();
+    }
+    onReport(port, *report, rx_ns);
+  } else {
+    ++port.counters.undecodable;
+  }
+}
+
+void Dwm3000Node::onStatus(Port& port, const Status& status) {
+  const std::uint16_t address = status.address;
+  port.radio_ok = status.radio_ok;
+  port.compatible = status.protocol_version == kProtocolVersion;
+  if (port.address == address) {
+    return;
+  }
+  port.address = address;
+  const auto module = modules_.find(address);
+  port.local =
+      module != modules_.end() && module->second.vehicle == vehicle_id_;
+  const std::string& name = port.name;
+  if (port.local) {
+    RCLCPP_INFO(get_logger(), "%s: module %s is tag %d of this vehicle",
+                name.c_str(), Hex(address).c_str(), module->second.tag);
+  } else {
+    RCLCPP_ERROR(get_logger(),
+                 "%s: module %s is not a module of vehicle %d in "
+                 "modules.addresses; the node does not use it",
+                 name.c_str(), Hex(address).c_str(), vehicle_id_);
+  }
+  if (!status.radio_ok) {
+    RCLCPP_ERROR(get_logger(), "%s: module %s reports a radio failure",
+                 name.c_str(), Hex(address).c_str());
+  }
+  if (!port.compatible) {
+    RCLCPP_ERROR(get_logger(),
+                 "%s: module %s uses protocol version %d, this driver uses "
+                 "%d; the node does not use the module",
+                 name.c_str(), Hex(address).c_str(), status.protocol_version,
+                 kProtocolVersion);
+  }
+}
+
+void Dwm3000Node::onReport(Port& port, const RangeReport& report,
+                           std::int64_t rx_ns) {
+  Counters& counters = port.counters;
+  // One report for each request: a second report with the same identifier is
+  // not a new measurement.
+  if (!port.report_expected || report.request_id != port.last_request_id) {
+    ++counters.rejected;
+    return;
+  }
+  port.report_expected = false;
+
+  if (report.status != RangeStatus::kOk) {
+    const auto status = static_cast<std::size_t>(report.status);
+    if (status < counters.failures.size()) {
+      ++counters.failures[status];
+    } else {
+      ++counters.rejected;
+    }
+    return;
+  }
+
+  const auto remote = modules_.find(report.responder_address);
+  if (!port.local || report.initiator_address != *port.address ||
+      remote == modules_.end() || !std::isfinite(report.range) ||
+      std::abs(report.range) > max_range_) {
+    ++counters.rejected;
+    return;
+  }
+  const Module& self = modules_.at(*port.address);
+  const Module& peer = remote->second;
+
+  std::int64_t stamp_ns = rx_ns;
+  bool device_time = false;
+  if (port.clock.converged()) {
+    const std::int64_t t = port.clock.toHost(
+        static_cast<std::int64_t>(report.measure_time_us) * kNsPerUs);
+    device_time = t <= rx_ns && t >= rx_ns - kMaxReportAgeNs;
+    if (device_time) {
+      stamp_ns = t;
+    }
+  }
+  if (!device_time) {
+    ++counters.host_stamps;
+  }
+  const rcl_clock_type_t clock_type = get_clock()->get_clock_type();
+
+  colosys_msgs::msg::Range range;
+  range.stamp = rclcpp::Time(stamp_ns, clock_type);
+  range.initiator = static_cast<std::uint8_t>(self.vehicle);
+  range.peer = static_cast<std::uint8_t>(peer.vehicle);
+  range.tag_i = static_cast<std::uint8_t>(self.tag);
+  range.tag_j = static_cast<std::uint8_t>(peer.tag);
+  range.range = report.range - self.range_offset - peer.range_offset;
+  range.variance = range_variance_;
+  range_pub_->publish(range);
+
+  dwm3000_msgs::msg::RangeDetail detail;
+  detail.header.stamp = range.stamp;
+  detail.receive_stamp = rclcpp::Time(rx_ns, clock_type);
+  detail.device_time = device_time;
+  detail.request_id = report.request_id;
+  detail.initiator_address = *port.address;
+  detail.responder_address = remote->first;
+  detail.initiator = range.initiator;
+  detail.peer = range.peer;
+  detail.tag_i = range.tag_i;
+  detail.tag_j = range.tag_j;
+  detail.double_sided = report.double_sided;
+  detail.raw_range = report.range;
+  detail.range = range.range;
+  detail.round1 = report.round1;
+  detail.reply1 = report.reply1;
+  detail.round2 = report.round2;
+  detail.reply2 = report.reply2;
+  detail.clock_offset_ppm =
+      static_cast<double>(report.clock_offset) / (1 << 26) * 1e6;
+  const double n2 = static_cast<double>(report.accum_count) *
+                    static_cast<double>(report.accum_count);
+  if (n2 > 0.0) {
+    // The first-path amplitudes have two fractional bits.
+    const double f1 = report.first_path_amp1 / 4.0;
+    const double f2 = report.first_path_amp2 / 4.0;
+    const double f3 = report.first_path_amp3 / 4.0;
+    const double gain = 6.0 * report.dgc_decision;
+    detail.rx_power = ToDbm(report.cir_power * 2097152.0 / n2) + gain;
+    detail.first_path_power = ToDbm((f1 * f1 + f2 * f2 + f3 * f3) / n2) + gain;
+  } else {
+    detail.rx_power = std::numeric_limits<float>::quiet_NaN();
+    detail.first_path_power = std::numeric_limits<float>::quiet_NaN();
+  }
+  detail_pub_->publish(detail);
+
+  ++counters.ranges;
+  port.last_range = std::chrono::steady_clock::now();
+}
+
+void Dwm3000Node::tick() {
+  const std::lock_guard lock(mutex_);
+  if (pending_) {
+    ++ports_[*pending_].counters.timeouts;
+    pending_.reset();
+  }
+  if (ports_.empty()) {
+    return;
+  }
+  // The slots go through the ports first, thus two exchanges in sequence
+  // use different modules when more than one module is ready.
+  const std::size_t slots = ports_.size() * targets_.size();
+  for (std::size_t k = 0; k < slots; ++k) {
+    const std::size_t slot = cursor_;
+    cursor_ = (cursor_ + 1) % slots;
+    const std::size_t index = slot % ports_.size();
+    Port& port = ports_[index];
+    if (!port.device->connected() || !port.local || !port.radio_ok ||
+        !port.compatible) {
+      continue;
+    }
+    RangeRequest request;
+    request.request_id = next_request_id_++;
+    request.responder_address = targets_[slot / ports_.size()];
+    request.double_sided = double_sided_;
+    if (!port.device->send(EncodeFrame(request))) {
+      continue;
+    }
+    port.last_request_id = request.request_id;
+    port.report_expected = true;
+    ++port.counters.requests;
+    pending_ = index;
+    return;
+  }
+}
+
+void Dwm3000Node::diagnose(std::size_t index,
+                           diagnostic_updater::DiagnosticStatusWrapper& stat) {
+  using diagnostic_msgs::msg::DiagnosticStatus;
+  const std::lock_guard lock(mutex_);
+  const Port& port = ports_[index];
+  const Counters& counters = port.counters;
+
+  double range_age = std::numeric_limits<double>::infinity();
+  if (port.last_range) {
+    range_age = std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                              *port.last_range)
+                    .count();
+  }
+
+  if (!port.device->connected()) {
+    stat.summary(DiagnosticStatus::ERROR,
+                 "the serial port is down: " + port.link_error);
+  } else if (!port.address) {
+    stat.summary(DiagnosticStatus::WARN, "no status frame from the module");
+  } else if (!port.compatible) {
+    stat.summary(DiagnosticStatus::ERROR,
+                 "the module uses a different protocol version");
+  } else if (!port.radio_ok) {
+    stat.summary(DiagnosticStatus::ERROR, "the module reports a radio failure");
+  } else if (!port.local) {
+    stat.summary(DiagnosticStatus::ERROR,
+                 "the module is not a module of this vehicle");
+  } else if (!targets_.empty() && range_age > kRangeStaleAfter) {
+    stat.summary(DiagnosticStatus::WARN, "no range in the last second");
+  } else {
+    stat.summary(DiagnosticStatus::OK, "ok");
+  }
+
+  stat.add("port", port.name);
+  stat.add("address", port.address ? Hex(*port.address) : "unknown");
+  stat.add("connections", port.device->connections());
+  stat.add("bad frames", port.device->bad_frames());
+  stat.add("undecodable frames", counters.undecodable);
+  stat.add("requests", counters.requests);
+  stat.add("ranges", counters.ranges);
+  stat.add("request timeouts", counters.timeouts);
+  stat.add("rejected reports", counters.rejected);
+  for (std::size_t i = 1; i < counters.failures.size(); ++i) {
+    stat.add(std::string("failed: ") + kStatusNames[i], counters.failures[i]);
+  }
+  stat.add("ranges with host time", counters.host_stamps);
+  stat.add("clock offset converged", port.clock.converged());
+  stat.add("seconds since last range", range_age);
+}
+
+}  // namespace dwm3000

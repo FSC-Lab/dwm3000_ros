@@ -1,0 +1,11 @@
+# A vehicle that only answers (colosys: the follower, vehicle 1). The node
+# has no peer to range to; it monitors its modules and publishes diagnostics.
+/**:
+  ros__parameters:
+    vehicle_id: 1
+    ports: ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    baud: 115200
+    modules:
+      addresses: [16, 17, 32, 33]
+      vehicle_ids: [0, 0, 1, 1]
+      tag_indices: [0, 1, 0, 1]

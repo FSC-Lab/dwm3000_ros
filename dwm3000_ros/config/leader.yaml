@@ -1,0 +1,18 @@
+# The vehicle that starts the ranging exchanges (colosys: the leader,
+# vehicle 0). The addresses are those of the firmware builds (UWB_ADDRESS):
+# 16 = 0x10, 17 = 0x11, 32 = 0x20, 33 = 0x21.
+/**:
+  ros__parameters:
+    vehicle_id: 0
+    ports: ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    baud: 115200
+    peer_ids: [1]
+    rate: 20.0
+    double_sided: true
+    range_variance: 0.0
+    max_range: 200.0
+    modules:
+      addresses: [16, 17, 32, 33]
+      vehicle_ids: [0, 0, 1, 1]
+      tag_indices: [0, 1, 0, 1]
+      range_offsets: [0.0, 0.0, 0.0, 0.0]

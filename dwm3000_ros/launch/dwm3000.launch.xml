@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<launch>
+  <arg name="namespace" default="" description="Namespace of the vehicle, for example px4_1" />
+  <arg name="params_file" default="$(find-pkg-share dwm3000_ros)/config/leader.yaml" />
+  <node pkg="dwm3000_ros" exec="dwm3000_node" name="dwm3000" namespace="$(var namespace)" output="screen">
+    <param from="$(var params_file)" />
+  </node>
+</launch>
