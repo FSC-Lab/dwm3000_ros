@@ -157,6 +157,10 @@ UWB_ADDRESS=0x10 cargo run --release
 
 `UWB_ANTENNA_DELAY` sets the antenna delay of the module (default 16385).
 
+The lights of the module show its address. The number of flashes in a group
+is the first hexadecimal digit of the address: 1 flash for `0x10` and `0x11`,
+2 flashes for `0x20` and `0x21`. A pause of 1 s follows each group.
+
 ## Development
 
 `pre-commit install` adds the format and lint checks of

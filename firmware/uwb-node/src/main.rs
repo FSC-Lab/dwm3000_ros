@@ -54,6 +54,19 @@ const RADIO_RETRY_US: u64 = 5_000_000;
 /// The chip accepts 7 MHz before its set-up and 38 MHz after it.
 const SPI_SETUP_MHZ: u32 = 2;
 const SPI_RUN_MHZ: u32 = 8;
+/// The lights show the address: the number of flashes in a group is the
+/// first hexadecimal digit of the address (`0x10` 1 flash, `0x20` 2 flashes).
+const LIGHT_FLASHES: u64 = ((ADDRESS >> 4) & 0xF) as u64;
+const LIGHT_STEP_US: u64 = 250_000;
+const LIGHT_ON_US: u64 = 100_000;
+/// Number of steps without a flash between two groups.
+const LIGHT_PAUSE_STEPS: u64 = 4;
+
+/// The state of the lights at a time.
+fn lights_on(now_us: u64) -> bool {
+    let phase = now_us % ((LIGHT_FLASHES + LIGHT_PAUSE_STEPS) * LIGHT_STEP_US);
+    phase / LIGHT_STEP_US < LIGHT_FLASHES && phase % LIGHT_STEP_US < LIGHT_ON_US
+}
 
 /// Reads a decimal or `0x` hexadecimal number at compile time.
 const fn parse_u16(text: &str) -> u16 {
@@ -169,6 +182,7 @@ fn main() -> ! {
     let mut radio_lost_us = None;
     let mut deframer = Deframer::new();
     let mut next_status_us = 0;
+    let mut lights_are_on = false;
 
     loop {
         let now = now_us();
@@ -189,6 +203,18 @@ fn main() -> ! {
                 Ok(None) => {}
                 // A failure of the bus: the status shows it to the host.
                 Err(_) => {
+                    radio_fault = RADIO_BUS_FAULT;
+                    radio = None;
+                }
+            }
+        }
+
+        // A change of the lights waits for the end of an exchange.
+        let lights = lights_on(now);
+        if lights != lights_are_on && !node.busy() {
+            if let Some(active) = radio.as_mut() {
+                lights_are_on = lights;
+                if active.set_lights(lights).is_err() {
                     radio_fault = RADIO_BUS_FAULT;
                     radio = None;
                 }

@@ -124,6 +124,19 @@ impl<SPI: SpiDevice> Dw3000Radio<SPI> {
             .sys_cfg()
             .modify(|_, w| w.rxwtoe(0).ffen(0))
             .map_err(|_| Fault)?;
+        // The four pins that can have lights are outputs of the firmware.
+        dw.ll()
+            .clk_ctrl()
+            .modify(|_, w| w.gpio_clk_en(1).gpio_dclk_en(1).gpio_drst_n(1))
+            .map_err(|_| Fault)?;
+        dw.ll()
+            .gpio_mode()
+            .modify(|_, w| w.msgp0(0).msgp1(0).msgp2(0).msgp3(0))
+            .map_err(|_| Fault)?;
+        dw.ll()
+            .gpio_dir()
+            .modify(|_, w| w.gpd0(0).gpd1(0).gpd2(0).gpd3(0))
+            .map_err(|_| Fault)?;
         Ok(Self {
             dw,
             config,
@@ -134,6 +147,17 @@ impl<SPI: SpiDevice> Dw3000Radio<SPI> {
     /// The SPI device of the chip, for a change of its clock rate.
     pub fn bus(&mut self) -> &mut SPI {
         self.dw.ll().bus()
+    }
+
+    /// Sets the lights of the module (GPIO0 to GPIO3 of the chip). The other
+    /// pins of the chip are inputs, thus their output value has no effect.
+    pub fn set_lights(&mut self, on: bool) -> Result<(), Fault> {
+        let level = on as u8;
+        self.dw
+            .ll()
+            .gpio_out()
+            .write(|w| w.gop0(level).gop1(level).gop2(level).gop3(level))
+            .map_err(|_| Fault)
     }
 
     /// Looks for an event of the receiver. Copies a received frame, without
