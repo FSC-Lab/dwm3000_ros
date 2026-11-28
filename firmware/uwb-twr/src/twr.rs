@@ -198,6 +198,7 @@ impl Node {
             ranges_ok: self.ranges_ok,
             ranges_failed: self.ranges_failed,
             bad_serial_frames,
+            radio_fault: 0,
         }
     }
 

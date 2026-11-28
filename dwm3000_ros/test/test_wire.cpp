@@ -80,6 +80,7 @@ Status GoldenStatus() {
   m.ranges_ok = 2;
   m.ranges_failed = 3;
   m.bad_serial_frames = 4;
+  m.radio_fault = 2;
   return m;
 }
 
@@ -188,8 +189,8 @@ TEST(Wire, ShortPayloadIsRefusedAndLongPayloadIsAccepted) {
   longer.insert(longer.end(), {1, 2, 3, 4});
   EXPECT_EQ(dwm3000::DecodeRangeReport(longer), GoldenReport());
 
-  EXPECT_FALSE(dwm3000::DecodeStatus(Bytes(35)));
-  EXPECT_TRUE(dwm3000::DecodeStatus(Bytes(36)));
+  EXPECT_FALSE(dwm3000::DecodeStatus(Bytes(36)));
+  EXPECT_TRUE(dwm3000::DecodeStatus(Bytes(37)));
   EXPECT_FALSE(dwm3000::DecodeRangeRequest(Bytes(6)));
   EXPECT_TRUE(dwm3000::DecodeRangeRequest(Bytes(7)));
 }

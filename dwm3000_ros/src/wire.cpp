@@ -47,7 +47,7 @@ static_assert(std::endian::native == std::endian::little,
 
 constexpr std::size_t kRangeRequestSize = 7;
 constexpr std::size_t kRangeReportSize = 73;
-constexpr std::size_t kStatusSize = 36;
+constexpr std::size_t kStatusSize = 37;
 
 // Removes the COBS encoding. Returns the decoded length, or 0 if the input
 // is malformed.
@@ -162,7 +162,8 @@ std::vector<std::uint8_t> EncodeFrame(const Status& msg) {
       .put(msg.polls_answered)
       .put(msg.ranges_ok)
       .put(msg.ranges_failed)
-      .put(msg.bad_serial_frames);
+      .put(msg.bad_serial_frames)
+      .put(msg.radio_fault);
   return EncodeFrame(FrameType::kStatus, w.data());
 }
 
@@ -225,6 +226,7 @@ std::optional<Status> DecodeStatus(std::span<const std::uint8_t> payload) {
   msg.ranges_ok = r.get<std::uint32_t>();
   msg.ranges_failed = r.get<std::uint32_t>();
   msg.bad_serial_frames = r.get<std::uint32_t>();
+  msg.radio_fault = r.get<std::uint8_t>();
   return msg;
 }
 

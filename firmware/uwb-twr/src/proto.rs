@@ -8,6 +8,15 @@ use crate::wire::{self, MAX_FRAME};
 
 pub const PROTOCOL_VERSION: u8 = 1;
 
+/// Values of `Status::radio_fault`.
+pub const RADIO_OK: u8 = 0;
+/// The radio chip did not answer after its reset.
+pub const RADIO_NO_CHIP: u8 = 1;
+/// The configuration of the chip (clock lock or calibration) failed.
+pub const RADIO_CONFIG_FAILED: u8 = 2;
+/// An access to the chip failed after its set-up.
+pub const RADIO_BUS_FAULT: u8 = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum RangeStatus {
@@ -82,11 +91,13 @@ pub struct Status {
     pub ranges_ok: u32,
     pub ranges_failed: u32,
     pub bad_serial_frames: u32,
+    /// Why the radio does not operate; see the `RADIO_*` constants.
+    pub radio_fault: u8,
 }
 
 const RANGE_REQUEST_SIZE: usize = 7;
 const RANGE_REPORT_SIZE: usize = 73;
-const STATUS_SIZE: usize = 36;
+const STATUS_SIZE: usize = 37;
 
 struct Writer<const N: usize> {
     buf: [u8; N],
@@ -220,6 +231,7 @@ impl Status {
             .put(self.ranges_ok.to_le_bytes())
             .put(self.ranges_failed.to_le_bytes())
             .put(self.bad_serial_frames.to_le_bytes())
+            .put([self.radio_fault])
             .finish();
         wire::encode_frame(wire::TYPE_STATUS, &payload, out).unwrap()
     }
@@ -241,6 +253,7 @@ impl Status {
             ranges_ok: u32::from_le_bytes(r.get()),
             ranges_failed: u32::from_le_bytes(r.get()),
             bad_serial_frames: u32::from_le_bytes(r.get()),
+            radio_fault: r.get::<1>()[0],
         })
     }
 }
@@ -299,6 +312,7 @@ mod tests {
             ranges_ok: 2,
             ranges_failed: 3,
             bad_serial_frames: 4,
+            radio_fault: 2,
         }
     }
 
@@ -370,8 +384,8 @@ mod tests {
         assert!(RangeReport::decode(&payload[..payload.len() - 1]).is_none());
         payload.extend_from_slice(&[1, 2, 3, 4]);
         assert_eq!(RangeReport::decode(&payload), Some(golden_report()));
-        assert!(Status::decode(&[0; 35]).is_none());
-        assert!(Status::decode(&[0; 36]).is_some());
+        assert!(Status::decode(&[0; 36]).is_none());
+        assert!(Status::decode(&[0; 37]).is_some());
         assert!(RangeRequest::decode(&[0; 6]).is_none());
         assert!(RangeRequest::decode(&[0; 7]).is_some());
     }

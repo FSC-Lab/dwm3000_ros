@@ -27,6 +27,19 @@ float ToDbm(double ratio) {
              : std::numeric_limits<float>::quiet_NaN();
 }
 
+const char* RadioFaultText(std::uint8_t fault) {
+  switch (fault) {
+    case 1:
+      return "the radio chip did not answer after its reset";
+    case 2:
+      return "the configuration of the radio chip failed";
+    case 3:
+      return "an access to the radio chip failed after its set-up";
+    default:
+      return "no cause given";
+  }
+}
+
 std::string Hex(std::uint16_t address) {
   char text[8];
   std::snprintf(text, sizeof text, "0x%02X", address);
@@ -190,6 +203,7 @@ void Dwm3000Node::onFrame(std::size_t index, const Frame& frame,
 void Dwm3000Node::onStatus(Port& port, const Status& status) {
   const std::uint16_t address = status.address;
   port.radio_ok = status.radio_ok;
+  port.radio_fault = status.radio_fault;
   port.compatible = status.protocol_version == kProtocolVersion;
   if (port.address == address) {
     return;
@@ -209,8 +223,9 @@ void Dwm3000Node::onStatus(Port& port, const Status& status) {
                  name.c_str(), Hex(address).c_str(), vehicle_id_);
   }
   if (!status.radio_ok) {
-    RCLCPP_ERROR(get_logger(), "%s: module %s reports a radio failure",
-                 name.c_str(), Hex(address).c_str());
+    RCLCPP_ERROR(get_logger(), "%s: module %s reports a radio failure: %s",
+                 name.c_str(), Hex(address).c_str(),
+                 RadioFaultText(status.radio_fault));
   }
   if (!port.compatible) {
     RCLCPP_ERROR(get_logger(),
@@ -376,7 +391,9 @@ void Dwm3000Node::diagnose(std::size_t index,
     stat.summary(DiagnosticStatus::ERROR,
                  "the module uses a different protocol version");
   } else if (!port.radio_ok) {
-    stat.summary(DiagnosticStatus::ERROR, "the module reports a radio failure");
+    stat.summary(DiagnosticStatus::ERROR,
+                 std::string("the module reports a radio failure: ") +
+                     RadioFaultText(port.radio_fault));
   } else if (!port.local) {
     stat.summary(DiagnosticStatus::ERROR,
                  "the module is not a module of this vehicle");

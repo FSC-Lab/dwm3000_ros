@@ -66,6 +66,7 @@ class Dwm3000Node : public rclcpp::Node {
     // True if the module is in the table as a module of this vehicle.
     bool local = false;
     bool radio_ok = false;
+    std::uint8_t radio_fault = 0;
     // True if the module uses the protocol version of this driver.
     bool compatible = false;
     std::string link_error;

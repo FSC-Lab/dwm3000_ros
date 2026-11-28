@@ -52,7 +52,7 @@ firmware has not run on hardware before.
 | --------------------------------------------- | ----------------------------------------------------------------- |
 | "the serial port is down"                     | Incorrect port, no permission (group `dialout`), or a second program has the port |
 | "no status frame from the module"             | The module has no firmware, or the baud rate is incorrect          |
-| "the module reports a radio failure"          | The ESP32 cannot set up the DW3000                                 |
+| "the module reports a radio failure: ..."     | The ESP32 cannot set up the DW3000; the text gives the step that failed |
 | "the module is not a module of this vehicle"  | The address of the firmware is not in `modules.addresses` for this vehicle |
 | `failed: no_response` increases               | The vehicle module has no power, a different address, or is out of range |
 | `failed: tx_late` or `failed: no_report` increases | The reply delay is too short (`docs/bringup.md`, step 3). Use `double_sided: false` to continue the test |

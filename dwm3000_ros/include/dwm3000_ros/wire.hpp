@@ -90,6 +90,9 @@ struct Status {
   std::uint32_t ranges_ok = 0;
   std::uint32_t ranges_failed = 0;
   std::uint32_t bad_serial_frames = 0;
+  // Why the radio does not operate: 0 no fault, 1 the chip did not answer,
+  // 2 its configuration failed, 3 an access failed after the set-up.
+  std::uint8_t radio_fault = 0;
 
   bool operator==(const Status&) const = default;
 };

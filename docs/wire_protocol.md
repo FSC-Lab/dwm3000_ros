@@ -82,7 +82,7 @@ fields after `range` are 0 if the exchange did not get to them; `round2` and
 | 4        | TX_LATE     | A delayed transmission missed its start time       |
 | 5        | NO_REPORT   | The responder did not send the last frame          |
 
-### Status (type 3, module to host, 36 bytes)
+### Status (type 3, module to host, 37 bytes)
 
 A module sends its status after it starts and then one time each second.
 
@@ -99,6 +99,14 @@ A module sends its status after it starts and then one time each second.
 | 24     | u32  | `ranges_ok`         | Requests with the status OK                     |
 | 28     | u32  | `ranges_failed`     | Requests with a different status                |
 | 32     | u32  | `bad_serial_frames` | Byte runs from the host that were not a frame   |
+| 36     | u8   | `radio_fault`       | Why the radio does not operate (table below)    |
+
+| `radio_fault` | Meaning                                                          |
+| ------------- | ---------------------------------------------------------------- |
+| 0             | No fault                                                         |
+| 1             | The radio chip did not answer after its reset                    |
+| 2             | The configuration of the chip (clock lock or calibration) failed |
+| 3             | An access to the chip failed after its set-up                    |
 
 ## Radio frames
 

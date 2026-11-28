@@ -27,7 +27,7 @@ use esp_hal::spi::Mode;
 use esp_hal::time::{Instant, Rate};
 use esp_hal::uart::{Config as UartConfig, Uart};
 use esp_hal::Blocking;
-use uwb_twr::proto::{RangeReport, RangeRequest};
+use uwb_twr::proto::{RangeReport, RangeRequest, RADIO_BUS_FAULT, RADIO_OK};
 use uwb_twr::twr::{Config, Node, Radio};
 use uwb_twr::wire::{Deframer, MAX_FRAME, TYPE_RANGE_REQUEST};
 
@@ -147,7 +147,14 @@ fn main() -> ! {
         rx_antenna_delay: ANTENNA_DELAY,
         reply_delay_us: REPLY_DELAY_US,
     });
-    let mut radio = Dw3000Radio::new(spi, ANTENNA_DELAY, REPLY_DELAY_US / 2, delay).ok();
+    let mut radio_fault = RADIO_OK;
+    let mut radio = match Dw3000Radio::new(spi, ANTENNA_DELAY, REPLY_DELAY_US / 2, delay) {
+        Ok(radio) => Some(radio),
+        Err(fault) => {
+            radio_fault = fault;
+            None
+        }
+    };
     if let Some(active) = radio.as_mut() {
         let fast = active
             .bus()
@@ -155,6 +162,7 @@ fn main() -> ! {
             .apply_config(&spi_config(SPI_RUN_MHZ))
             .is_ok();
         if !fast || active.listen().is_err() {
+            radio_fault = RADIO_BUS_FAULT;
             radio = None;
         }
     }
@@ -180,7 +188,10 @@ fn main() -> ! {
                 Ok(Some(report)) => send_report(&mut uart, report),
                 Ok(None) => {}
                 // A failure of the bus: the status shows it to the host.
-                Err(_) => radio = None,
+                Err(_) => {
+                    radio_fault = RADIO_BUS_FAULT;
+                    radio = None;
+                }
             }
         }
 
@@ -197,7 +208,10 @@ fn main() -> ! {
                 match node.start(active, &request, now_us()) {
                     Ok(Some(report)) => send_report(&mut uart, report),
                     Ok(None) => {}
-                    Err(_) => radio = None,
+                    Err(_) => {
+                        radio_fault = RADIO_BUS_FAULT;
+                        radio = None;
+                    }
                 }
             }
         }
@@ -208,6 +222,7 @@ fn main() -> ! {
             next_status_us = now + STATUS_PERIOD_US;
             let mut frame = [0u8; MAX_FRAME];
             let mut status = node.status(radio.is_some(), deframer.bad_frames);
+            status.radio_fault = radio_fault;
             status.send_time_us = now_us();
             let len = status.encode(&mut frame);
             write_all(&mut uart, &frame[..len]);

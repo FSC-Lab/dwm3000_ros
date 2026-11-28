@@ -11,6 +11,7 @@ use dw3000_ng::hl::Ready;
 use dw3000_ng::{FastCommand, DW3000};
 use embedded_hal::delay::DelayNs;
 use embedded_hal::spi::SpiDevice;
+use uwb_twr::proto::{RADIO_BUS_FAULT, RADIO_CONFIG_FAILED, RADIO_NO_CHIP};
 use uwb_twr::twr::{Diagnostics, Event, Radio};
 
 /// Length of the longest frame that the firmware reads, check sequence
@@ -72,8 +73,8 @@ pub struct Dw3000Radio<SPI: SpiDevice> {
 pub struct Fault;
 
 impl<SPI: SpiDevice> Dw3000Radio<SPI> {
-    /// Sets up the chip. Fails if the chip does not answer or its set-up
-    /// fails.
+    /// Sets up the chip. A failure gives the `radio_fault` value of the
+    /// status message.
     ///
     /// `rx_after_tx_us` is the time from the end of a transmission to the
     /// start of the receiver. It must be less than the time to the answer.
@@ -82,10 +83,19 @@ impl<SPI: SpiDevice> Dw3000Radio<SPI> {
         antenna_delay: u16,
         rx_after_tx_us: u32,
         delay: impl DelayNs,
-    ) -> Result<Self, Fault> {
+    ) -> Result<Self, u8> {
         let config = radio_config();
-        let dw = DW3000::new(spi).init().map_err(|_| Fault)?;
-        let mut dw = dw.config(config, delay).map_err(|_| Fault)?;
+        let dw = DW3000::new(spi).init().map_err(|_| RADIO_NO_CHIP)?;
+        let dw = dw.config(config, delay).map_err(|_| RADIO_CONFIG_FAILED)?;
+        Self::settings(dw, config, antenna_delay, rx_after_tx_us).map_err(|_| RADIO_BUS_FAULT)
+    }
+
+    fn settings(
+        mut dw: DW3000<SPI, Ready>,
+        config: Config,
+        antenna_delay: u16,
+        rx_after_tx_us: u32,
+    ) -> Result<Self, Fault> {
         dw.set_antenna_delay(antenna_delay, antenna_delay)
             .map_err(|_| Fault)?;
         dw.set_full_cia_diagnostics(true).map_err(|_| Fault)?;
