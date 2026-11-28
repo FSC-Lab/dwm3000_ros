@@ -26,3 +26,18 @@ ____________
 ```
 
 > :warning: If possible, directly solder cables to the ESP32; Otherwise, hot glue Dupont connectors to the board
+
+## Pins that the firmware uses
+
+| Function            | ESP32 pin |
+| ------------------- | --------- |
+| UART TX (to host)   | GPIO1     |
+| UART RX (from host) | GPIO3     |
+| DW3000 SPI clock    | GPIO18    |
+| DW3000 SPI MISO     | GPIO19    |
+| DW3000 SPI MOSI     | GPIO23    |
+| DW3000 chip select  | GPIO4     |
+| DW3000 reset        | GPIO27    |
+
+The UART is the same port as the USB connector. The serial port carries only
+frames of the protocol in `docs/wire_protocol.md`, at 115200 baud.

@@ -1,47 +1,156 @@
 # DWM3000 ROS
 
-This is the software suite that supports the UWB-based interrobot ranging system used in flight tests for the paper **Observability-Aware Control for Cooperatively Localizing Quadrotor UAVs**.
+UWB inter-vehicle ranging for cooperatively localizing quadrotors. Each vehicle
+carries one or more ESP32 + DWM3000 modules. A ROS 2 node commands the modules
+to measure the distance to the modules of other vehicles and publishes the
+ranges for the [colosys](https://github.com/Hs293Go/colosys) estimator.
 
-It contains four components
+This software started as the ranging system of the flight tests in **Observability-Aware
+Control for Cooperatively Localizing Quadrotor UAVs**.
 
-- `dwm3000_esp`: The ESP32 firmware
-  - This is a heavily cut-down version of kk9six's [ESP32 UWB DW3000](https://github.com/kk9six/dw3000)
-  - Only anchor-tag mode is supported, distance-matrix is removed
-  - Ranging measurements are sent over the serial connection as nanopb messages
+| Directory             | Content                                                           |
+| --------------------- | ----------------------------------------------------------------- |
+| `dwm3000_ros/`        | ROS 2 driver node, and a software module for tests without hardware |
+| `dwm3000_msgs/`       | ROS 2 message with the details of one ranging exchange            |
+| `firmware/uwb-twr/`   | Rust library: two-way ranging and the serial protocol (`no_std`)  |
+| `firmware/uwb-node/`  | Rust firmware of the ESP32 + DWM3000 module                       |
+| `protocol/`           | Test frames that the driver and the firmware must agree on        |
+| `docs/`               | Hardware, serial protocol, first tests on hardware                |
 
-- `dwm3000_ros`: The ROS node
-  - This is the ROS node that decodes the incoming serial messages from the ESP32 and broadcasts it out again as ros messages
+## How it works
 
-- `dwm3000_msgs`: The ROS message definitions
+- A module listens on the radio and answers the polls of other modules.
+- The driver node sends a range request to one of its modules. The module does
+  one two-way ranging exchange with one module of a peer vehicle and sends a
+  report. Only one exchange is in progress at a time, thus two modules of one
+  vehicle do not transmit at the same time.
+- The node goes through all pairs (own module, peer module) at `rate` exchanges
+  each second.
+- The node publishes a range only if its frame has a correct CRC, its report has
+  the status OK and its values are possible. A range that fails is counted in
+  the diagnostics and not published.
 
-- `proto`: nanopb message definitions
+## Driver node
 
-## Dependencies
+### Dependencies
 
-### dwm3000_ros
+- ROS 2 Humble on Ubuntu 22.04 (JetPack 6 or a desktop computer).
+- `colosys_msgs` in the same workspace.
+- `diagnostic_updater` (`ros-humble-diagnostic-updater`).
 
-Depends on the FSC Lab's serial bridge package `fsc_serial`, which acts as a thin wrapper over Boost::asio.
+### Build and test
 
-### dwm3000_esp
+Put this repository and `colosys_msgs` in the `src` directory of a colcon
+workspace. Then:
 
-The requisite NConcepts Dw3000 driver package is built-in in the `lib` subdirectory.
-
-Vscode's platformio `platformio.platformio-ide` IDE is used to build the embedded software and upload the binaries to the ESP32 board.
-Install it from the extensions store.
-
-## Building
-
-### dwm3000_ros
-
-Put this package inside a ROS workspace, e.g. `catkin_ws/src`, then run
-
-``` bash
-catkin build
+```sh
+source /opt/ros/humble/setup.bash
+colcon build --packages-up-to dwm3000_ros
+colcon test --packages-select dwm3000_ros
+colcon test-result --verbose
 ```
 
-at the workspace root.
+### Run
 
-### dwm3000_esp
+```sh
+ros2 launch dwm3000_ros dwm3000.launch.xml namespace:=px4_1 \
+  params_file:=/path/to/leader.yaml
+```
 
-Open the `dwm3000_esp` folder as a platformio project, then use the built-in build/upload buttons.
+`config/leader.yaml` is the vehicle that starts the exchanges. `config/follower.yaml`
+is a vehicle that only answers; its node only monitors its modules.
 
+### Topics
+
+| Topic              | Type                             | Content                                         |
+| ------------------ | -------------------------------- | ----------------------------------------------- |
+| `uwb/range`        | `colosys_msgs/msg/Range`         | One range between two tags (reliable, depth 100) |
+| `uwb/range_detail` | `dwm3000_msgs/msg/RangeDetail`   | The same range with intervals, clock offset and receive power |
+| `/diagnostics`     | `diagnostic_msgs/DiagnosticArray` | State and counters of each serial port          |
+
+### Parameters
+
+| Parameter               | Default            | Meaning                                                          |
+| ----------------------- | ------------------ | ---------------------------------------------------------------- |
+| `vehicle_id`            | `0`                | Identifier of this vehicle                                       |
+| `ports`                 | `["/dev/ttyUSB0"]` | Serial ports of the modules of this vehicle                      |
+| `baud`                  | `115200`           | Baud rate; the firmware uses 115200                              |
+| `peer_ids`              | none               | Vehicles to range to. Without a value the node only monitors     |
+| `rate`                  | `20.0`             | Exchanges each second, for all pairs together                    |
+| `double_sided`          | `true`             | Double-sided two-way ranging; `false` is single-sided            |
+| `range_variance`        | `0.0`              | Value of `variance` in `uwb/range` [m^2]; 0 is "not known"       |
+| `max_range`             | `200.0`            | A range with a larger magnitude is not published [m]             |
+| `modules.addresses`     | none               | Address of each module of the team (`UWB_ADDRESS` of its firmware) |
+| `modules.vehicle_ids`   | none               | Vehicle of each module                                           |
+| `modules.tag_indices`   | none               | Tag index of each module on its vehicle                          |
+| `modules.range_offsets` | all 0              | Distance that the node subtracts for each module [m]             |
+
+The `modules.*` lists have one entry for each module and the same length. The
+node learns which module is on which port from the status frames of the
+modules; the order of `ports` is not important.
+
+The published range is the reported range minus the offsets of the two modules.
+Use the offsets for the calibration of the antenna delays. The node applies no
+other correction and does not reject outliers.
+
+### Time of a range
+
+A module gives each range the time of its own clock. The node estimates the
+offset between the module clock and the ROS clock from the arrival of all
+frames, and publishes the measurement time in the ROS clock. Before the
+estimate has 20 frames, and if a result is not possible, the node uses the
+arrival time of the report. `device_time` in `uwb/range_detail` shows which
+time a range has.
+
+The smallest delay of the serial link stays in the measurement time as an
+error. With a USB serial adapter, set its latency timer to 1 ms.
+
+### Tests without hardware
+
+`fake_dwm3000` is a software module on a pseudo-terminal. It speaks the serial
+protocol of the firmware.
+
+```sh
+ros2 run dwm3000_ros fake_dwm3000 --link /tmp/uwb0 --address 0x10 --range 4.2 \
+  --sigma 0.03 --fail 0.1 --corrupt 0.1
+```
+
+Then put `/tmp/uwb0` in the `ports` parameter of the node.
+
+## Firmware
+
+The firmware is written in Rust for the Makerfabs ESP32 UWB DW3000 board
+(`docs/hardware.md`).
+
+### Tools
+
+```sh
+cargo install espup espflash
+espup install --targets esp32
+. ~/export-esp.sh
+```
+
+### Tests on the host
+
+`uwb-twr` has no dependency on the hardware. Its tests do the ranging between
+two simulated modules with different clocks.
+
+```sh
+cd firmware/uwb-twr && cargo test
+```
+
+### Build and flash
+
+Each module needs its own address. The address is a build setting:
+
+```sh
+cd firmware/uwb-node
+UWB_ADDRESS=0x10 cargo run --release
+```
+
+`UWB_ANTENNA_DELAY` sets the antenna delay of the module (default 16385).
+
+## Development
+
+`pre-commit install` adds the format and lint checks of
+`.pre-commit-config.yaml` to `git commit`.
