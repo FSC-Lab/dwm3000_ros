@@ -13,6 +13,9 @@ constexpr std::int64_t kNsPerUs = 1000;
 // A measurement time from the module clock must not be later than the
 // arrival of its report, or earlier than the arrival by more than this [ns].
 constexpr std::int64_t kMaxReportAgeNs = 500'000'000;
+// A module sends its status one time each second. A module without a status
+// for this time does not operate.
+constexpr auto kStatusTimeout = std::chrono::seconds(3);
 // The diagnostics give a warning if no range came for this time [s].
 constexpr double kRangeStaleAfter = 1.0;
 // Constant of the DW3000 receive-level equation for a 64 MHz PRF [dB].
@@ -60,7 +63,12 @@ Dwm3000Node::Dwm3000Node(const rclcpp::NodeOptions& options)
   const double rate = declare_parameter("rate", 20.0);
   double_sided_ = declare_parameter("double_sided", true);
   range_variance_ = declare_parameter("range_variance", 0.0);
+  min_range_ = declare_parameter("min_range", -2.0);
   max_range_ = declare_parameter("max_range", 200.0);
+  request_timeout_ =
+      std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          std::chrono::duration<double>(
+              declare_parameter("request_timeout", 0.09)));
 
   const auto addresses = declare_parameter("modules.addresses", IntList{});
   const auto vehicles = declare_parameter("modules.vehicle_ids", IntList{});
@@ -151,6 +159,7 @@ void Dwm3000Node::onLink(std::size_t index, bool up, const std::string& what) {
   port.radio_ok = false;
   port.compatible = false;
   port.report_expected = false;
+  port.last_status.reset();
   port.clock.reset();
   if (pending_ == index) {
     pending_.reset();
@@ -181,7 +190,7 @@ void Dwm3000Node::onFrame(std::size_t index, const Frame& frame,
     port.clock.update(
         rx_ns - wire_ns,
         static_cast<std::int64_t>(status->send_time_us) * kNsPerUs);
-    onStatus(port, *status);
+    onStatus(index, *status);
   } else if (frame.type == static_cast<std::uint8_t>(FrameType::kRangeReport)) {
     const auto report = DecodeRangeReport(frame.payload);
     if (!report) {
@@ -191,17 +200,50 @@ void Dwm3000Node::onFrame(std::size_t index, const Frame& frame,
     port.clock.update(
         rx_ns - wire_ns,
         static_cast<std::int64_t>(report->send_time_us) * kNsPerUs);
-    if (pending_ == index && report->request_id == port.last_request_id) {
+    if (pending_ == index &&
+        report->request_id == port.last_request.request_id) {
       pending_.reset();
     }
-    onReport(port, *report, rx_ns);
+    onReport(index, *report, rx_ns, rx_ns - wire_ns);
   } else {
     ++port.counters.undecodable;
   }
 }
 
-void Dwm3000Node::onStatus(Port& port, const Status& status) {
+Dwm3000Node::PortState Dwm3000Node::stateOf(std::size_t index,
+                                            SteadyTime now) const {
+  const Port& port = ports_[index];
+  if (!port.device->connected()) {
+    return PortState::kDown;
+  }
+  if (!port.address || !port.last_status) {
+    return PortState::kNoStatus;
+  }
+  if (now - *port.last_status > kStatusTimeout) {
+    return PortState::kSilent;
+  }
+  if (!port.compatible) {
+    return PortState::kIncompatible;
+  }
+  if (!port.radio_ok) {
+    return PortState::kRadioFailure;
+  }
+  if (!port.local) {
+    return PortState::kNotLocal;
+  }
+  // Two modules with one address would be published as one tag.
+  for (std::size_t i = 0; i < ports_.size(); ++i) {
+    if (i != index && ports_[i].address == port.address) {
+      return PortState::kDuplicate;
+    }
+  }
+  return PortState::kReady;
+}
+
+void Dwm3000Node::onStatus(std::size_t index, const Status& status) {
+  Port& port = ports_[index];
   const std::uint16_t address = status.address;
+  port.last_status = std::chrono::steady_clock::now();
   port.radio_ok = status.radio_ok;
   port.radio_fault = status.radio_fault;
   port.compatible = status.protocol_version == kProtocolVersion;
@@ -236,16 +278,22 @@ void Dwm3000Node::onStatus(Port& port, const Status& status) {
   }
 }
 
-void Dwm3000Node::onReport(Port& port, const RangeReport& report,
-                           std::int64_t rx_ns) {
+void Dwm3000Node::onReport(std::size_t index, const RangeReport& report,
+                           std::int64_t rx_ns, std::int64_t arrival_ns) {
+  Port& port = ports_[index];
   Counters& counters = port.counters;
   // One report for each request: a second report with the same identifier is
   // not a new measurement.
-  if (!port.report_expected || report.request_id != port.last_request_id) {
+  if (!port.report_expected ||
+      report.request_id != port.last_request.request_id) {
     ++counters.rejected;
     return;
   }
   port.report_expected = false;
+  if (stateOf(index, std::chrono::steady_clock::now()) != PortState::kReady) {
+    ++counters.rejected;
+    return;
+  }
 
   if (report.status != RangeStatus::kOk) {
     const auto status = static_cast<std::size_t>(report.status);
@@ -258,16 +306,18 @@ void Dwm3000Node::onReport(Port& port, const RangeReport& report,
   }
 
   const auto remote = modules_.find(report.responder_address);
-  if (!port.local || report.initiator_address != *port.address ||
+  if (report.initiator_address != *port.address ||
+      report.responder_address != port.last_request.responder_address ||
+      report.double_sided != port.last_request.double_sided ||
       remote == modules_.end() || !std::isfinite(report.range) ||
-      std::abs(report.range) > max_range_) {
+      report.range < min_range_ || report.range > max_range_) {
     ++counters.rejected;
     return;
   }
   const Module& self = modules_.at(*port.address);
   const Module& peer = remote->second;
 
-  std::int64_t stamp_ns = rx_ns;
+  std::int64_t stamp_ns = arrival_ns;
   bool device_time = false;
   if (port.clock.converged()) {
     const std::int64_t t = port.clock.toHost(
@@ -334,7 +384,12 @@ void Dwm3000Node::onReport(Port& port, const RangeReport& report,
 
 void Dwm3000Node::tick() {
   const std::lock_guard lock(mutex_);
+  const auto now = std::chrono::steady_clock::now();
   if (pending_) {
+    // A new request would make the module abandon the exchange in progress.
+    if (now - pending_since_ < request_timeout_) {
+      return;
+    }
     ++ports_[*pending_].counters.timeouts;
     pending_.reset();
   }
@@ -349,8 +404,7 @@ void Dwm3000Node::tick() {
     cursor_ = (cursor_ + 1) % slots;
     const std::size_t index = slot % ports_.size();
     Port& port = ports_[index];
-    if (!port.device->connected() || !port.local || !port.radio_ok ||
-        !port.compatible) {
+    if (stateOf(index, now) != PortState::kReady) {
       continue;
     }
     RangeRequest request;
@@ -360,10 +414,11 @@ void Dwm3000Node::tick() {
     if (!port.device->send(EncodeFrame(request))) {
       continue;
     }
-    port.last_request_id = request.request_id;
+    port.last_request = request;
     port.report_expected = true;
     ++port.counters.requests;
     pending_ = index;
+    pending_since_ = now;
     return;
   }
 }
@@ -382,25 +437,41 @@ void Dwm3000Node::diagnose(std::size_t index,
                     .count();
   }
 
-  if (!port.device->connected()) {
-    stat.summary(DiagnosticStatus::ERROR,
-                 "the serial port is down: " + port.link_error);
-  } else if (!port.address) {
-    stat.summary(DiagnosticStatus::WARN, "no status frame from the module");
-  } else if (!port.compatible) {
-    stat.summary(DiagnosticStatus::ERROR,
-                 "the module uses a different protocol version");
-  } else if (!port.radio_ok) {
-    stat.summary(DiagnosticStatus::ERROR,
-                 std::string("the module reports a radio failure: ") +
-                     RadioFaultText(port.radio_fault));
-  } else if (!port.local) {
-    stat.summary(DiagnosticStatus::ERROR,
-                 "the module is not a module of this vehicle");
-  } else if (!targets_.empty() && range_age > kRangeStaleAfter) {
-    stat.summary(DiagnosticStatus::WARN, "no range in the last second");
-  } else {
-    stat.summary(DiagnosticStatus::OK, "ok");
+  switch (stateOf(index, std::chrono::steady_clock::now())) {
+    case PortState::kDown:
+      stat.summary(DiagnosticStatus::ERROR,
+                   "the serial port is down: " + port.link_error);
+      break;
+    case PortState::kNoStatus:
+      stat.summary(DiagnosticStatus::WARN, "no status frame from the module");
+      break;
+    case PortState::kSilent:
+      stat.summary(DiagnosticStatus::ERROR, "the module does not answer");
+      break;
+    case PortState::kIncompatible:
+      stat.summary(DiagnosticStatus::ERROR,
+                   "the module uses a different protocol version");
+      break;
+    case PortState::kRadioFailure:
+      stat.summary(DiagnosticStatus::ERROR,
+                   std::string("the module reports a radio failure: ") +
+                       RadioFaultText(port.radio_fault));
+      break;
+    case PortState::kNotLocal:
+      stat.summary(DiagnosticStatus::ERROR,
+                   "the module is not a module of this vehicle");
+      break;
+    case PortState::kDuplicate:
+      stat.summary(DiagnosticStatus::ERROR,
+                   "a second module has the same address");
+      break;
+    case PortState::kReady:
+      if (!targets_.empty() && range_age > kRangeStaleAfter) {
+        stat.summary(DiagnosticStatus::WARN, "no range in the last second");
+      } else {
+        stat.summary(DiagnosticStatus::OK, "ok");
+      }
+      break;
   }
 
   stat.add("port", port.name);

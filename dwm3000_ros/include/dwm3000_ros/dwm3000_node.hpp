@@ -70,16 +70,35 @@ class Dwm3000Node : public rclcpp::Node {
     // True if the module uses the protocol version of this driver.
     bool compatible = false;
     std::string link_error;
-    std::uint32_t last_request_id = 0;
+    // Time of the last status frame.
+    std::optional<SteadyTime> last_status;
+    // The last request to the module, and if its report is still to come.
+    RangeRequest last_request;
     bool report_expected = false;
     std::optional<SteadyTime> last_range;
     Counters counters;
   };
 
+  // Why the node cannot use the module on a port.
+  enum class PortState {
+    kReady,
+    kDown,
+    kNoStatus,
+    kSilent,
+    kIncompatible,
+    kRadioFailure,
+    kNotLocal,
+    kDuplicate,
+  };
+
+  [[nodiscard]] PortState stateOf(std::size_t index, SteadyTime now) const;
   void onLink(std::size_t index, bool up, const std::string& what);
   void onFrame(std::size_t index, const Frame& frame, std::int64_t rx_ns);
-  void onStatus(Port& port, const Status& status);
-  void onReport(Port& port, const RangeReport& report, std::int64_t rx_ns);
+  void onStatus(std::size_t index, const Status& status);
+  // `arrival_ns` is the receive time `rx_ns` minus the time of the frame on
+  // the wire.
+  void onReport(std::size_t index, const RangeReport& report,
+                std::int64_t rx_ns, std::int64_t arrival_ns);
   void tick();
   void diagnose(std::size_t index,
                 diagnostic_updater::DiagnosticStatusWrapper& stat);
@@ -88,7 +107,9 @@ class Dwm3000Node : public rclcpp::Node {
   int baud_ = 115200;
   bool double_sided_ = true;
   double range_variance_ = 0.0;
+  double min_range_ = -2.0;
   double max_range_ = 200.0;
+  std::chrono::steady_clock::duration request_timeout_{};
   std::map<std::uint16_t, Module> modules_;
   // Addresses of the modules of the peer vehicles, in the order of the table.
   std::vector<std::uint16_t> targets_;
@@ -99,6 +120,8 @@ class Dwm3000Node : public rclcpp::Node {
   std::uint32_t next_request_id_ = 1;
   // Index of the port with the exchange in progress.
   std::optional<std::size_t> pending_;
+  // Start time of the exchange in progress.
+  SteadyTime pending_since_;
 
   rclcpp::Publisher<colosys_msgs::msg::Range>::SharedPtr range_pub_;
   rclcpp::Publisher<dwm3000_msgs::msg::RangeDetail>::SharedPtr detail_pub_;

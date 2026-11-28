@@ -52,6 +52,9 @@ class FakeDevice {
 
   [[nodiscard]] std::uint64_t requests() const { return requests_; }
 
+  // A paused module sends nothing, as a module that lost its power.
+  void pause(bool paused) { paused_ = paused; }
+
  private:
   void run();
   void sendStatus();
@@ -69,6 +72,7 @@ class FakeDevice {
   std::uint32_t ranges_ok_ = 0;
   std::uint32_t ranges_failed_ = 0;
   std::atomic<std::uint64_t> requests_{0};
+  std::atomic<bool> paused_{false};
   std::atomic<bool> stop_{false};
   std::thread thread_;
 };

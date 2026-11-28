@@ -76,6 +76,9 @@ std::uint64_t FakeDevice::nowUs() const {
 }
 
 void FakeDevice::writeFrame(std::vector<std::uint8_t> frame) {
+  if (paused_) {
+    return;
+  }
   if (std::bernoulli_distribution(opts_.corrupt_prob)(rng_)) {
     std::uniform_int_distribution<std::size_t> at(1, frame.size() - 2);
     frame[at(rng_)] ^= 0x5A;

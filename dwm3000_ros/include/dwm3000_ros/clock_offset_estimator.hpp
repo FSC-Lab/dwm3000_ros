@@ -22,7 +22,7 @@ class ClockOffsetEstimator {
     int min_samples = 20;
     // A sample that is larger than the estimate by this value [ns] is a
     // possible step of the host clock.
-    std::int64_t step_threshold_ns = 100'000'000;
+    std::int64_t step_threshold_ns = 30'000'000;
     // Number of such samples in sequence that restarts the estimate.
     int step_samples = 10;
   };

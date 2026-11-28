@@ -40,6 +40,13 @@ void Device::run() {
     return stop_;
   };
 
+  const auto wait = [this] {
+    std::unique_lock lock(stop_mutex_);
+    stop_cv_.wait_for(lock,
+                      std::chrono::duration<double>(opts_.reconnect_period),
+                      [this] { return stop_; });
+  };
+
   while (!stopped()) {
     if (!port_.isOpen()) {
       std::string error;
@@ -52,10 +59,7 @@ void Device::run() {
           cbs_.on_link(false, error);
           down_reported = true;
         }
-        std::unique_lock lock(stop_mutex_);
-        stop_cv_.wait_for(lock,
-                          std::chrono::duration<double>(opts_.reconnect_period),
-                          [this] { return stop_; });
+        wait();
         continue;
       }
       down_reported = false;
@@ -74,6 +78,9 @@ void Device::run() {
       connected_ = false;
       cbs_.on_link(false, "the port failed or was removed");
       down_reported = true;
+      // A port that opens and then fails immediately must not make a loop
+      // without a pause.
+      wait();
       continue;
     }
     if (n > 0) {

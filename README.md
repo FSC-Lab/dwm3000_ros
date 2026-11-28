@@ -25,7 +25,9 @@ Control for Cooperatively Localizing Quadrotor UAVs**.
   report. Only one exchange is in progress at a time, thus two modules of one
   vehicle do not transmit at the same time.
 - The node goes through all pairs (own module, peer module) at `rate` exchanges
-  each second.
+  each second. One exchange with its report is approximately 20 ms at
+  115200 baud. The node does not send a request while it waits for a report,
+  thus a `rate` that is too high gives fewer ranges, not more.
 - The node publishes a range only if its frame has a correct CRC, its report has
   the status OK and its values are possible. A range that fails is counted in
   the diagnostics and not published.
@@ -81,7 +83,9 @@ gives the procedure to record ranges with it.
 | `rate`                  | `20.0`             | Exchanges each second, for all pairs together                    |
 | `double_sided`          | `true`             | Double-sided two-way ranging; `false` is single-sided            |
 | `range_variance`        | `0.0`              | Value of `variance` in `uwb/range` [m^2]; 0 is "not known"       |
-| `max_range`             | `200.0`            | A range with a larger magnitude is not published [m]             |
+| `min_range`             | `-2.0`             | A reported range below this value is not published [m]           |
+| `max_range`             | `200.0`            | A reported range above this value is not published [m]           |
+| `request_timeout`       | `0.09`             | Time to wait for the report of a request before the next request [s] |
 | `modules.addresses`     | none               | Address of each module of the team (`UWB_ADDRESS` of its firmware) |
 | `modules.vehicle_ids`   | none               | Vehicle of each module                                           |
 | `modules.tag_indices`   | none               | Tag index of each module on its vehicle                          |

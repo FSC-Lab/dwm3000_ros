@@ -55,6 +55,7 @@ class NodeTest : public ::testing::Test {
         {"ports", ports},
         {"peer_ids", std::vector<std::int64_t>{1}},
         {"rate", 200.0},
+        {"request_timeout", 0.02},
         {"modules.addresses",
          std::vector<std::int64_t>{0x10, 0x11, 0x20, 0x21}},
         {"modules.vehicle_ids", std::vector<std::int64_t>{0, 0, 1, 1}},
@@ -205,6 +206,78 @@ TEST_F(NodeTest, RangeOutOfBoundsIsNotPublished) {
   for (const Range& r : ranges_) {
     EXPECT_EQ(r.tag_j, 0);
   }
+}
+
+TEST_F(NodeTest, NegativeRangeIsNotPublished) {
+  auto opts = FakeOptions(0x10);
+  opts.range = [](std::uint16_t responder) {
+    return responder == 0x20 ? 3.0 : -150.0;
+  };
+  FakeDevice a(opts);
+  start({a.path()});
+  spinFor(800ms);
+
+  ASSERT_GT(ranges_.size(), 10u);
+  for (const Range& r : ranges_) {
+    EXPECT_EQ(r.tag_j, 0);
+  }
+}
+
+TEST_F(NodeTest, TwoModulesWithOneAddressAreNotUsed) {
+  FakeDevice a(FakeOptions(0x10));
+  FakeDevice b(FakeOptions(0x10));
+  start({a.path(), b.path()});
+  spinFor(800ms);
+
+  // The first module can range before the second module gives its address.
+  const std::size_t early = ranges_.size();
+  spinFor(500ms);
+  EXPECT_EQ(ranges_.size(), early);
+  EXPECT_EQ(levels_["dwm3000: UWB module on " + a.path()],
+            DiagnosticStatus::ERROR);
+  EXPECT_EQ(levels_["dwm3000: UWB module on " + b.path()],
+            DiagnosticStatus::ERROR);
+}
+
+TEST_F(NodeTest, ReportsLaterThanOnePeriodDoNotStopTheRanging) {
+  auto opts = FakeOptions(0x10);
+  opts.latency = 0.012;
+  FakeDevice a(opts);
+  start({a.path()}, {{"request_timeout", 0.05}});
+  spinFor(1200ms);
+
+  // The period is 5 ms and a report needs 12 ms.
+  EXPECT_GT(ranges_.size(), 40u);
+  EXPECT_LE(ranges_.size(), a.requests());
+  // The node waits for each report: it sends no request that the module
+  // would have to abandon.
+  EXPECT_LE(a.requests(), ranges_.size() + 2);
+}
+
+TEST_F(NodeTest, ModuleThatStopsIsReported) {
+  FakeDevice a(FakeOptions(0x10));
+  start({a.path()});
+  spinFor(500ms);
+  ASSERT_FALSE(ranges_.empty());
+  EXPECT_EQ(levels_["dwm3000: UWB module on " + a.path()],
+            DiagnosticStatus::OK);
+
+  a.pause(true);
+  spinFor(3500ms);
+  const std::uint64_t requests = a.requests();
+  levels_.clear();
+  spinFor(400ms);
+  EXPECT_EQ(levels_["dwm3000: UWB module on " + a.path()],
+            DiagnosticStatus::ERROR);
+  EXPECT_EQ(a.requests(), requests);
+
+  a.pause(false);
+  ranges_.clear();
+  levels_.clear();
+  spinFor(1500ms);
+  EXPECT_GT(ranges_.size(), 20u);
+  EXPECT_EQ(levels_["dwm3000: UWB module on " + a.path()],
+            DiagnosticStatus::OK);
 }
 
 TEST_F(NodeTest, ModuleOfADifferentVehicleIsNotUsed) {

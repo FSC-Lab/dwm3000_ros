@@ -218,7 +218,7 @@ fn main() -> ! {
 
         // The status waits for the end of an exchange, because the time to
         // send it would make the answer of this module late.
-        if now >= next_status_us && !node.busy() {
+        if now >= next_status_us && (!node.busy() || radio.is_none()) {
             next_status_us = now + STATUS_PERIOD_US;
             let mut frame = [0u8; MAX_FRAME];
             let mut status = node.status(radio.is_some(), deframer.bad_frames);
