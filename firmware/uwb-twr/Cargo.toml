@@ -1,0 +1,8 @@
+[package]
+name = "uwb-twr"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Two-way ranging and the serial protocol of the DWM3000 inter-vehicle ranging modules"
+
+[dependencies]
