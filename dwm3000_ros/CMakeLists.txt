@@ -42,6 +42,7 @@ target_link_libraries(fake_dwm3000 ${PROJECT_NAME}_driver)
 
 install(TARGETS dwm3000_node fake_dwm3000 DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/bag_to_csv.py DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

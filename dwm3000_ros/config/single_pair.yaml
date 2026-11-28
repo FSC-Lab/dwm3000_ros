@@ -1,0 +1,17 @@
+# One module on each side: this computer (vehicle 0, module 16 = 0x10) ranges
+# to one module on the other vehicle (vehicle 1, module 32 = 0x20). The other
+# module needs only power; it answers without a host.
+/**:
+  ros__parameters:
+    vehicle_id: 0
+    ports: ["/dev/ttyUSB0"]
+    baud: 115200
+    peer_ids: [1]
+    rate: 20.0
+    double_sided: true
+    max_range: 200.0
+    modules:
+      addresses: [16, 32]
+      vehicle_ids: [0, 1]
+      tag_indices: [0, 0]
+      range_offsets: [0.0, 0.0]

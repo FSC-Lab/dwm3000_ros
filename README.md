@@ -59,6 +59,8 @@ ros2 launch dwm3000_ros dwm3000.launch.xml namespace:=px4_1 \
 
 `config/leader.yaml` is the vehicle that starts the exchanges. `config/follower.yaml`
 is a vehicle that only answers; its node only monitors its modules.
+`config/single_pair.yaml` is for one module on each side; `docs/flight_test.md`
+gives the procedure to record ranges with it.
 
 ### Topics
 
@@ -125,7 +127,7 @@ The firmware is written in Rust for the Makerfabs ESP32 UWB DW3000 board
 ### Tools
 
 ```sh
-cargo install espup espflash
+cargo install espup espflash   # espflash 4.7 needs Rust 1.95 or newer
 espup install --targets esp32
 . ~/export-esp.sh
 ```
