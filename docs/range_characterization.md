@@ -22,100 +22,101 @@ Long distance is not.
 
 ## Reference
 
-- For goals 1 to 3, use a tape measure and fixed mounts (1 cm to 2 cm). Measure
-  between the antennas.
-- The GNSS position of an autopilot (approximately 1 m) is not a reference for
-  the range. Its velocity (approximately 0.1 m/s) is sufficient to find the
-  delay of the range stamps (goal 5).
+- A tape measure gives the reference for the bias: the vehicle rests on pads
+  at measured distances (segments A, B and I).
+- The log of the autopilot (PX4 ULog) is the reference in flight. It is good
+  for motion during some seconds (velocity, change of height, attitude). Its
+  absolute position (approximately 1 m) is not a reference for the bias.
 - A bias in flight needs RTK or motion capture.
 
-## Rules for all recordings
+## Set-up
 
-- Record one bag for each condition. Do not change the offsets, the rate or
-  the mode during a recording.
-- Put the two antennas a minimum of 1.5 m above the ground, away from metal
-  and from the screen of the computer. Do not stand in or near the line of
-  sight.
+- Put the ground module on a tripod or a pole, with its antenna vertical and
+  a minimum of 1.5 m above the ground, away from metal and from persons.
+- Use a long USB cable. The operator and the computer must be a minimum of
+  3 m to the side, and not between the antennas.
+- Put the vehicle module where it will be on the vehicles of the formation,
+  with its antenna vertical in level flight. Make a photograph of the two
+  mounts.
+- Make marks on the ground at 2 m, 5 m and 10 m from the base of the tripod,
+  on one line. Put a pad on each mark (a box or a small table that is not
+  metal, 0.5 m high or more).
+- Survey: before the first take-off, put the vehicle at the tripod or adjacent
+  to it for 30 s with a GNSS fix. This gives the position of the ground
+  antenna in the local frame of the autopilot. Do not remove the power of the
+  autopilot between the survey and the flight.
+- Keep the clock of the ground computer on NTP, and make a note of its offset.
+  The log of the autopilot has the UTC time of the GNSS.
+- If telemetry of the vehicle gives ROS topics on the ground computer, record
+  them in the same bag.
+
+## Rules
+
+- Do not change the offsets, the rate or the mode during a flight.
+- Do not stand, and do not put the computer, between or adjacent to the
+  antennas. No person must be near the tripod in segment C.
+- In the measured segments, do not fly lower than 1.5 m above the ground.
 - Do not range at less than 0.3 m.
-- Write down for each recording: distance, heights, yaw of the vehicle,
-  orientation of each antenna, motors on or off, firmware commit,
-  configuration file and range offsets.
+- Speak or write the letter of each segment and its time. Write down the
+  heights of the two antennas, the yaw of the vehicle, the firmware commit,
+  the configuration file and the range offsets.
 - Do not filter or remove data from a recording.
-- Let the modules become warm before the first recording. Make a note if the
-  range at a fixed distance changes while the modules become warm.
 
-## Goals, in the sequence of their value
+## Flight card
 
-If the time is short, do goal 1, the elevation part of goal 3, and goal 4.
+The segments are in the sequence of their value. If the time is short, do A
+(2 m only), C and F.
 
-### Goal 1: noise, bias and correlation at short distance
+| Segment | What to do | Gives |
+| ------- | ---------- | ----- |
+| A | Vehicle on the 2 m, 5 m and 10 m pads, motors off, nose to the tripod, 60 s each | Noise, bias and correlation in time against the tape |
+| B | Vehicle on the 2 m pad, armed, propellers at idle, 60 s | Effect of the motors |
+| C | Hover at 3 m to 4 m directly above the tripod for 30 s. Then hold the same height at horizontal distances of approximately 1.3 m and 4 m (elevation 60 and 30 degrees), 30 s each | The geometry of the formation: one vehicle above the other, with its body between the antennas |
+| D | Hover 5 m from the tripod at 2 m to 3 m height. Yaw slowly through 360 degrees two times, 30 s for each turn | Effect of the antenna orientation |
+| E | Above the tripod, climb slowly from 3 m to 10 m and descend, two times | Scale of the range and a check of the stamps |
+| F | Fly a straight line that goes 2 m to 3 m from the tripod, forward and back: 6 passes at 1 m/s and 6 passes at 3 m/s | Delay of the stamps, outliers and gaps in motion |
+| G | Hover at slant ranges of approximately 2 m, 5 m and 10 m, 20 s each, nose to the tripod | Noise in flight against distance |
+| H | Only with sufficient battery: fly away on the line until the ranging stops, then come back | Maximum range, and how the failure shows |
+| I | After the landing: vehicle on the 2 m pad for 60 s | Drift and repeatability against segment A |
 
-- Set-up: vehicle on a stand, motors off, clear line of sight, the two antennas
-  vertical.
-- Distances: 1.0 m, 1.5 m, 2.0 m, 3.0 m, 5.0 m and 10.0 m.
-- Duration: 60 s for each distance (approximately 1200 ranges).
-- Result: the noise at short distance and its increase with distance, the bias
-  against distance, the fixed range offset, and the correlation of the error in
-  time. The estimator assumes white noise; correlated noise is the most
-  important thing to find.
+## Analysis of each segment
 
-### Goal 2: effect of the vehicle in operation
+- A, B, I: use the slant range between the antennas as the true distance (the
+  taped distance and the difference of the antenna heights). Calculate the
+  mean error, the standard deviation, the robust standard deviation, the
+  outliers, the correlation in time, the success rate and the gaps.
+- C, D, G: the vehicle moves some decimetres in a hover, thus the standard
+  deviation of the range is not the noise. Subtract the distance to the
+  surveyed antenna position from the local position of the autopilot. Then
+  subtract a slow offset for each segment. The remainder gives the noise, the
+  outliers and the correlation against elevation, yaw and distance. The offset
+  of a segment is limited by the GNSS; it is not a bias.
+- E: the change of the range must be equal to the change of the height, with
+  a slope of 1 within 1 %.
+- F: the correlation between the rate of the range and the line-of-sight
+  velocity of the autopilot gives the delay of the range stamps. The pass
+  nearest to the tripod is the most sensitive. A delay of more than 20 ms is
+  important for the estimator.
+- All segments: rate against 20 ranges each second, failures by cause (from
+  `/diagnostics`), gaps longer than 0.25 s, 0.5 s and 2 s, time from the
+  measurement stamp to the receive stamp, clock offset of the radio against
+  time, and receive power against distance and elevation.
 
-- Set-up: the mount of goal 1 at 2.0 m.
-- Conditions: motors off, then motors on (vehicle held down, or a low hover at
-  a marked position).
-- Result: change of the noise, of the failures and of the gaps.
-
-### Goal 3: antenna orientation and elevation
-
-- Yaw: at 2.0 m, turn the vehicle through 360 degrees in steps of 45 degrees,
-  20 s for each step.
-- Elevation: put the vehicle module at 0, 30, 60 and near 90 degrees above
-  the ground module, at a range of approximately 2 m. At 90 degrees the body
-  of the vehicle must be between the two antennas, as it is in formation
-  flight.
-- Result: the bias against elevation, and the noise and the failure rate when
-  one vehicle is above the other. This is the most important geometry.
-
-### Goal 4: link and timing
-
-All recordings give these values:
-
-- The rate against 20 ranges each second, and the failures by cause (from
-  `/diagnostics`).
-- The number of gaps longer than 0.25 s, 0.5 s and 2 s.
-- The time from the measurement stamp to the receive stamp.
-- The clock offset that the radio reports, against time and temperature.
-- Stamps that do not increase.
-
-### Goal 5: motion
-
-- Passes at 1 m/s to 3 m/s between 2 m and 10 m.
-- Hover for 20 s at approximately 2 m, 5 m and 10 m.
-- Some passes above the ground antenna at a height of 2 m to 3 m.
-- Record the log of the autopilot (attitude, local position, GNSS with UTC
-  time, armed state, battery) in the same session. If the autopilot gives ROS
-  topics, record them in the same bag.
-- Keep the clock of the ground computer on NTP or GNSS time.
-- Result without a precise reference: outliers and gaps against speed,
-  attitude and distance, and the delay of the range stamps from the
-  correlation between the rate of the range and the line-of-sight velocity. A
-  delay of more than 20 ms is important for the estimator.
+The analysis with the log of the autopilot (segments C to G) is not in
+`bag_to_csv.py`. Keep the CSV files, the log of the autopilot and the log of
+the segment times together.
 
 ## What two modules cannot answer
 
-- The spread of the bias between tag pairs needs two or more pairs. A partial
-  answer: exchange the two modules and repeat the 2.0 m point of goal 1. The
-  change is the difference between the offsets of the two modules.
+- The spread of the bias between tag pairs needs two or more pairs.
 - Lever arms and the geometry of more than one tag on a vehicle.
 - The range gate and the alarm thresholds of the estimator. They need the
   filter; the recordings can be replayed for them.
 
 ## Stop and correct before you continue
 
-- Less than 90 % of the requests give a range at 2 m with a clear line of
-  sight.
-- The standard deviation at a fixed distance is more than 0.3 m.
+- Less than 90 % of the requests give a range on the 2 m pad.
+- The standard deviation on a pad is more than 0.3 m.
 - Single-sided and double-sided ranges are different by metres (`docs/bringup.md`,
   step 4).
 - Measurement stamps jump or do not increase.
@@ -124,14 +125,16 @@ All recordings give these values:
 ## Statistics
 
 `bag_to_csv.py` writes the ranges of a recording to a CSV file and calculates
-the values for one condition:
+the values for one segment. `--start` and `--end` select the segment in
+seconds from the first range of the recording; the script prints the UTC time
+of that first range.
 
 ```sh
-ros2 run dwm3000_ros bag_to_csv.py static_2m0 --distance 2.0 \
-  --label "2.0 m, motors off, antennas vertical" --summary summary.csv
+ros2 run dwm3000_ros bag_to_csv.py flight_1 --start 120 --end 180 \
+  --distance 2.1 --label "A: pad at 2 m, motors off" --summary summary.csv
 ```
 
-`summary.csv` gets one line for each recording: number of ranges and of
+`summary.csv` gets one line for each segment: number of ranges and of
 requests, success rate, mean error against `--distance`, standard deviation,
 robust standard deviation (1.4826 times the median absolute deviation),
 fraction and size of the outliers (more than 4 robust standard deviations from

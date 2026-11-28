@@ -6,16 +6,18 @@ writes one CSV line for each range and prints one block of statistics for each
 pair of modules. With --summary it also adds one line for each pair to a
 summary CSV file, so that many recordings give one table.
 
-Record one bag for each test condition (one distance, one orientation), and
-give the true distance of the condition with --distance.
+Give the true distance of a test condition with --distance. If one recording
+has more than one condition, select each condition with --start and --end
+(seconds from the first range of the recording).
 
 Example:
-    ros2 run dwm3000_ros bag_to_csv.py static_2m0 --distance 2.0 \
-        --label "2.0 m, motors off" --summary summary.csv
+    ros2 run dwm3000_ros bag_to_csv.py flight_1 --start 120 --end 180 \
+        --distance 2.1 --label "A: pad at 2 m, motors off" --summary summary.csv
 """
 
 import argparse
 import csv
+import datetime
 import math
 import os
 import statistics
@@ -151,11 +153,16 @@ def main():
     parser.add_argument("--distance", type=float, help="true distance of the recording [m]")
     parser.add_argument("--label", default="", help="text that describes the test condition")
     parser.add_argument("--summary", help="CSV file that gets one line for each pair of modules")
+    parser.add_argument(
+        "--start", type=float, help="start of the selection [s from the first range]"
+    )
+    parser.add_argument("--end", type=float, help="end of the selection [s from the first range]")
     args = parser.parse_args()
     bag = args.bag.rstrip("/")
     output = args.output or bag + ".csv"
 
     rows = []
+    first = None
     with open(output, "w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(FIELDS)
@@ -165,12 +172,24 @@ def main():
             row["receive_stamp"] = seconds(msg.receive_stamp)
             row["device_time"] = int(msg.device_time)
             row["double_sided"] = int(msg.double_sided)
+            if first is None:
+                first = row["receive_stamp"]
+            elapsed = row["receive_stamp"] - first
+            if (args.start is not None and elapsed < args.start) or (
+                args.end is not None and elapsed > args.end
+            ):
+                continue
             rows.append(row)
             line = dict(row, stamp=f"{row['stamp']:.6f}", receive_stamp=f"{row['receive_stamp']:.6f}")
             writer.writerow([line[name] for name in FIELDS])
 
-    if not rows:
+    if first is None:
         print(f"no message on {args.topic}", file=sys.stderr)
+        return 1
+    utc = datetime.datetime.fromtimestamp(first, datetime.timezone.utc)
+    print(f"first range of the recording: {first:.3f} ({utc.isoformat(timespec='seconds')})")
+    if not rows:
+        print("no range in the selection", file=sys.stderr)
         return 1
     print(f"{len(rows)} ranges -> {output}")
 
