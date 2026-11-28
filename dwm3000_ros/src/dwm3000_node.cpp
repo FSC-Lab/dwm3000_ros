@@ -21,6 +21,12 @@ constexpr double kRangeStaleAfter = 1.0;
 // Constant of the DW3000 receive-level equation for a 64 MHz PRF [dB].
 constexpr double kPowerConstant = 121.7;
 
+// The log gives a warning if a peer module gave no range for this time.
+constexpr auto kRangeLostAfter = std::chrono::seconds(1);
+// Causes of a request without a range that are not a status of the module.
+const char* const kTimeout = "timeout";
+const char* const kRejected = "rejected";
+
 const char* const kStatusNames[] = {"ok",        "no_response", "rx_error",
                                     "bad_frame", "tx_late",     "no_report"};
 
@@ -69,6 +75,7 @@ Dwm3000Node::Dwm3000Node(const rclcpp::NodeOptions& options)
       std::chrono::duration_cast<std::chrono::steady_clock::duration>(
           std::chrono::duration<double>(
               declare_parameter("request_timeout", 0.09)));
+  const double report_period = declare_parameter("report_period", 5.0);
 
   const auto addresses = declare_parameter("modules.addresses", IntList{});
   const auto vehicles = declare_parameter("modules.vehicle_ids", IntList{});
@@ -139,11 +146,16 @@ Dwm3000Node::Dwm3000Node(const rclcpp::NodeOptions& options)
   } else {
     timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate),
                                [this] { tick(); });
+    if (report_period > 0.0) {
+      report_timer_ = create_wall_timer(
+          std::chrono::duration<double>(report_period), [this] { report(); });
+    }
   }
 }
 
 Dwm3000Node::~Dwm3000Node() {
   timer_.reset();
+  report_timer_.reset();
   // The device threads use this object; stop them before the members go.
   for (Port& port : ports_) {
     port.device.reset();
@@ -300,8 +312,10 @@ void Dwm3000Node::onReport(std::size_t index, const RangeReport& report,
     const auto status = static_cast<std::size_t>(report.status);
     if (status < counters.failures.size()) {
       ++counters.failures[status];
+      linkOf(port).addFailure(kStatusNames[status]);
     } else {
       ++counters.rejected;
+      linkOf(port).addFailure(kRejected);
     }
     return;
   }
@@ -313,6 +327,7 @@ void Dwm3000Node::onReport(std::size_t index, const RangeReport& report,
       remote == modules_.end() || !std::isfinite(report.range) ||
       report.range < min_range_ || report.range > max_range_) {
     ++counters.rejected;
+    linkOf(port).addFailure(kRejected);
     return;
   }
   const Module& self = modules_.at(*port.address);
@@ -381,17 +396,52 @@ void Dwm3000Node::onReport(std::size_t index, const RangeReport& report,
 
   ++counters.ranges;
   port.last_range = std::chrono::steady_clock::now();
+  if (const auto message = linkOf(port).addRange(*port.last_range, range.range,
+                                                 detail.first_path_power)) {
+    RCLCPP_INFO(get_logger(), "%s: %s", linkName(port, remote->first).c_str(),
+                message->c_str());
+  }
+}
+
+LinkMonitor& Dwm3000Node::linkOf(Port& port) {
+  return port.links[port.last_request.responder_address];
+}
+
+std::string Dwm3000Node::linkName(const Port& port, std::uint16_t peer) const {
+  return (port.address ? Hex(*port.address) : port.name) + " -> " + Hex(peer);
+}
+
+void Dwm3000Node::report() {
+  const std::lock_guard lock(mutex_);
+  const auto now = std::chrono::steady_clock::now();
+  for (Port& port : ports_) {
+    for (auto& [peer, link] : port.links) {
+      if (const auto text = link.summary(now)) {
+        RCLCPP_INFO(get_logger(), "%s: %s", linkName(port, peer).c_str(),
+                    text->c_str());
+      }
+    }
+  }
 }
 
 void Dwm3000Node::tick() {
   const std::lock_guard lock(mutex_);
   const auto now = std::chrono::steady_clock::now();
+  for (Port& port : ports_) {
+    for (auto& [peer, link] : port.links) {
+      if (const auto message = link.checkLost(now, kRangeLostAfter)) {
+        RCLCPP_WARN(get_logger(), "%s: %s", linkName(port, peer).c_str(),
+                    message->c_str());
+      }
+    }
+  }
   if (pending_) {
     // A new request would make the module abandon the exchange in progress.
     if (now - pending_since_ < request_timeout_) {
       return;
     }
     ++ports_[*pending_].counters.timeouts;
+    linkOf(ports_[*pending_]).addFailure(kTimeout);
     pending_.reset();
   }
   if (ports_.empty()) {
@@ -416,6 +466,7 @@ void Dwm3000Node::tick() {
       continue;
     }
     port.last_request = request;
+    linkOf(port).addRequest(now);
     port.report_expected = true;
     ++port.counters.requests;
     pending_ = index;

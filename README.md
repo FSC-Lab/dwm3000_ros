@@ -87,6 +87,7 @@ gives the procedure to record ranges with it.
 | `min_range`             | `-2.0`             | A reported range below this value is not published [m]           |
 | `max_range`             | `200.0`            | A reported range above this value is not published [m]           |
 | `request_timeout`       | `0.09`             | Time to wait for the report of a request before the next request [s] |
+| `report_period`         | `5.0`              | Time between two summaries of each link in the log; 0 gives no summary [s] |
 | `modules.addresses`     | none               | Address of each module of the team (`UWB_ADDRESS` of its firmware) |
 | `modules.vehicle_ids`   | none               | Vehicle of each module                                           |
 | `modules.tag_indices`   | none               | Tag index of each module on its vehicle                          |

@@ -16,6 +16,7 @@
 #include "dwm3000_msgs/msg/range_detail.hpp"
 #include "dwm3000_ros/clock_offset_estimator.hpp"
 #include "dwm3000_ros/device.hpp"
+#include "dwm3000_ros/link_monitor.hpp"
 #include "dwm3000_ros/wire.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -78,6 +79,8 @@ class Dwm3000Node : public rclcpp::Node {
     bool report_expected = false;
     std::optional<SteadyTime> last_range;
     Counters counters;
+    // The log text for the exchanges with each peer module, by its address.
+    std::map<std::uint16_t, LinkMonitor> links;
   };
 
   // Why the node cannot use the module on a port.
@@ -101,6 +104,14 @@ class Dwm3000Node : public rclcpp::Node {
   void onReport(std::size_t index, const RangeReport& report,
                 std::int64_t rx_ns, std::int64_t arrival_ns);
   void tick();
+  // The monitor of the exchanges of a port with the module of its last
+  // request.
+  [[nodiscard]] LinkMonitor& linkOf(Port& port);
+  // Start of a log message about the exchanges of a port with a peer module.
+  [[nodiscard]] std::string linkName(const Port& port,
+                                     std::uint16_t peer) const;
+  // Writes the summary of each link to the log.
+  void report();
   void diagnose(std::size_t index,
                 diagnostic_updater::DiagnosticStatusWrapper& stat);
 
@@ -128,6 +139,7 @@ class Dwm3000Node : public rclcpp::Node {
   rclcpp::Publisher<dwm3000_msgs::msg::RangeDetail>::SharedPtr detail_pub_;
   diagnostic_updater::Updater updater_;
   rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::TimerBase::SharedPtr report_timer_;
 };
 
 }  // namespace dwm3000

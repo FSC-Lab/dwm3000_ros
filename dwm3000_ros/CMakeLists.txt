@@ -62,6 +62,9 @@ if(BUILD_TESTING)
                   test/test_clock_offset_estimator.cpp)
   target_link_libraries(test_clock_offset_estimator ${PROJECT_NAME}_driver)
 
+  ament_add_gtest(test_link_monitor test/test_link_monitor.cpp)
+  target_link_libraries(test_link_monitor ${PROJECT_NAME}_driver)
+
   ament_add_gtest(test_device test/test_device.cpp)
   target_link_libraries(test_device ${PROJECT_NAME}_driver)
 
