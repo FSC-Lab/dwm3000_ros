@@ -92,6 +92,6 @@ ros2 run dwm3000_ros bag_to_csv.py range_test_1
 ```
 
 The script writes `range_test_1.csv` with one line for each range and prints
-the rate, the largest gap and the statistics of the range. A recording at a
-fixed distance gives the noise; `docs/bringup.md` step 5 gives the range
-offsets.
+the statistics of the recording. `docs/range_characterization.md` gives the
+recordings that set the range model of the estimator, and the options of the
+script for them.
