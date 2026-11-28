@@ -243,6 +243,7 @@ Dwm3000Node::PortState Dwm3000Node::stateOf(std::size_t index,
 void Dwm3000Node::onStatus(std::size_t index, const Status& status) {
   Port& port = ports_[index];
   const std::uint16_t address = status.address;
+  port.status = status;
   port.last_status = std::chrono::steady_clock::now();
   port.radio_ok = status.radio_ok;
   port.radio_fault = status.radio_fault;
@@ -489,6 +490,14 @@ void Dwm3000Node::diagnose(std::size_t index,
   stat.add("ranges with host time", counters.host_stamps);
   stat.add("clock offset converged", port.clock.converged());
   stat.add("seconds since last range", range_age);
+  if (port.last_status) {
+    // The counters of the module itself, from its last status frame.
+    stat.add("module: firmware version", port.status.firmware_version);
+    stat.add("module: polls answered", port.status.polls_answered);
+    stat.add("module: ranges ok", port.status.ranges_ok);
+    stat.add("module: ranges failed", port.status.ranges_failed);
+    stat.add("module: bad serial frames", port.status.bad_serial_frames);
+  }
 }
 
 }  // namespace dwm3000

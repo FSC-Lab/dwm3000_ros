@@ -60,6 +60,19 @@ firmware has not run on hardware before.
 | `failed: tx_late` or `failed: no_report` increases | The reply delay is too short (`docs/bringup.md`, step 3). Use `double_sided: false` to continue the test |
 | `bad frames` increases                        | Noise on the serial line                                           |
 
+To see if the vehicle module hears the polls, connect it to a second USB port
+for the table check and start a second node that only monitors it:
+
+```sh
+ros2 run dwm3000_ros dwm3000_node --ros-args -r __node:=vehicle_module \
+  -p vehicle_id:=1 -p "ports:=['/dev/ttyUSB1']" \
+  -p "modules.addresses:=[16, 32]" -p "modules.vehicle_ids:=[0, 1]" \
+  -p "modules.tag_indices:=[0, 0]"
+```
+
+`module: polls answered` in its diagnostics increases with each poll that the
+vehicle module answers.
+
 ## Recording
 
 Source the workspace in the terminal of the recorder, or the recorder does not

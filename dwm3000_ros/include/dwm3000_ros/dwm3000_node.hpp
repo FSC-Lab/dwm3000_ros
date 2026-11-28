@@ -70,7 +70,8 @@ class Dwm3000Node : public rclcpp::Node {
     // True if the module uses the protocol version of this driver.
     bool compatible = false;
     std::string link_error;
-    // Time of the last status frame.
+    // The last status frame and its time.
+    Status status;
     std::optional<SteadyTime> last_status;
     // The last request to the module, and if its report is still to come.
     RangeRequest last_request;

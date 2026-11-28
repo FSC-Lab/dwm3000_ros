@@ -36,7 +36,8 @@ Control for Cooperatively Localizing Quadrotor UAVs**.
 
 ### Dependencies
 
-- ROS 2 Humble on Ubuntu 22.04 (JetPack 6 or a desktop computer).
+- ROS 2 Humble on Ubuntu 22.04 (JetPack 6 or a desktop computer), or ROS 2
+  Jazzy on Ubuntu 24.04.
 - `colosys_msgs` in the same workspace.
 - `diagnostic_updater` (`ros-humble-diagnostic-updater`).
 
