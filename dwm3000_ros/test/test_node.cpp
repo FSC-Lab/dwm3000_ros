@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -93,6 +94,16 @@ class NodeTest : public ::testing::Test {
     }
   }
 
+  // Keeps the ranges and the details that came as pairs.
+  void trimToPairs() {
+    const std::size_t n = std::min(ranges_.size(), details_.size());
+    ASSERT_LE(ranges_.size() - n, 1u);
+    ASSERT_LE(details_.size() - n, 1u);
+    ranges_.resize(n);
+    details_.resize(n);
+    receive_ns_.resize(n);
+  }
+
   void TearDown() override {
     executor_.remove_node(node_);
     executor_.remove_node(listener_);
@@ -118,7 +129,9 @@ TEST_F(NodeTest, PublishesEachTagPairWithIdsOffsetsAndDeviceTime) {
   spinFor(1500ms);
 
   ASSERT_GT(ranges_.size(), 100u);
-  ASSERT_EQ(details_.size(), ranges_.size());
+  // The two topics are separate: the last message of one can be on its way
+  // when the spin stops.
+  trimToPairs();
   const double offsets[2][2] = {{0.5 + 0.125, 0.5}, {0.25 + 0.125, 0.25}};
   std::map<std::pair<int, int>, int> count;
   int device_time = 0;
@@ -286,7 +299,9 @@ TEST_F(NodeTest, RangeIsPublishedAsTheMeasurementOfThePeer) {
   spinFor(800ms);
 
   ASSERT_GT(ranges_.size(), 10u);
-  ASSERT_EQ(details_.size(), ranges_.size());
+  // The two topics are separate: the last message of one can be on its way
+  // when the spin stops.
+  trimToPairs();
   for (std::size_t k = 0; k < ranges_.size(); ++k) {
     const Range& r = ranges_[k];
     const RangeDetail& d = details_[k];
