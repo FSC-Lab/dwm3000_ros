@@ -304,6 +304,32 @@ TEST_F(NodeTest, RangeIsPublishedAsTheMeasurementOfThePeer) {
   }
 }
 
+TEST_F(NodeTest, TwoModulesPublishAllTagPairsAsThePeer) {
+  FakeDevice a(FakeOptions(0x10));
+  FakeDevice b(FakeOptions(0x11));
+  start({a.path(), b.path()}, {{"publish_as_peer", true}});
+  spinFor(1500ms);
+
+  ASSERT_GT(ranges_.size(), 100u);
+  std::map<std::pair<int, int>, int> count;
+  for (const Range& r : ranges_) {
+    EXPECT_EQ(r.initiator, 1);
+    EXPECT_EQ(r.peer, 0);
+    ASSERT_LT(r.tag_i, 2);
+    ASSERT_LT(r.tag_j, 2);
+    // tag_i is the tag of the peer vehicle, tag_j the tag of this vehicle.
+    ++count[{r.tag_i, r.tag_j}];
+    const double raw = TrueRange(0x10 + r.tag_j, 0x20 + r.tag_i);
+    const double offset =
+        (r.tag_j == 0 ? 0.5 : 0.25) + (r.tag_i == 0 ? 0.125 : 0.0);
+    EXPECT_NEAR(r.range, raw - offset, 1e-12);
+  }
+  ASSERT_EQ(count.size(), 4u);
+  for (const auto& [pair, n] : count) {
+    EXPECT_GT(n, static_cast<int>(ranges_.size()) / 5);
+  }
+}
+
 TEST_F(NodeTest, ModuleOfADifferentVehicleIsNotUsed) {
   FakeDevice a(FakeOptions(0x20));
   FakeDevice b(FakeOptions(0x77));

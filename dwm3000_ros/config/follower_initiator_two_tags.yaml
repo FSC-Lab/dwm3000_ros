@@ -1,0 +1,24 @@
+# Two tags on each vehicle. The driver runs on the follower (vehicle 1) with
+# its two modules; they start the exchanges with the two modules of the leader
+# (vehicle 0), which need only power. The ranges are published as the
+# measurements of the leader: initiator 0, peer 1, tag_i is the tag of the
+# leader, tag_j is the tag of the follower.
+#
+# Addresses: 16 = 0x10 and 17 = 0x11 are tags 0 and 1 of the leader;
+# 32 = 0x20 and 33 = 0x21 are tags 0 and 1 of the follower. The order of
+# `ports` is not important. Each of the four tag pairs gets rate / 4 ranges
+# each second.
+/**:
+  ros__parameters:
+    vehicle_id: 1
+    ports: ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    baud: 115200
+    peer_ids: [0]
+    publish_as_peer: true
+    rate: 20.0
+    double_sided: true
+    modules:
+      addresses: [16, 17, 32, 33]
+      vehicle_ids: [0, 0, 1, 1]
+      tag_indices: [0, 1, 0, 1]
+      range_offsets: [0.0, 0.0, 0.0, 0.0]
