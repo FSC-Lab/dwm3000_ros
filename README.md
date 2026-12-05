@@ -65,6 +65,9 @@ ros2 launch dwm3000_ros dwm3000.launch.xml namespace:=px4_1 \
 is a vehicle that only answers; its node only monitors its modules.
 `config/single_pair.yaml` is for one module on each side; `docs/flight_test.md`
 gives the procedure to record ranges with it.
+`config/follower_initiator.yaml` is for a driver on the follower computer;
+`docs/shadow_flight.md` gives the procedure to record the inputs of the
+estimator with it.
 
 ### Topics
 
