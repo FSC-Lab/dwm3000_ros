@@ -15,6 +15,7 @@ Control for Cooperatively Localizing Quadrotor UAVs**.
 | `firmware/uwb-twr/`   | Rust library: two-way ranging and the serial protocol (`no_std`)  |
 | `firmware/uwb-node/`  | Rust firmware of the ESP32 + DWM3000 module                       |
 | `protocol/`           | Test frames that the driver and the firmware must agree on        |
+| `hardware/`           | OpenSCAD model of a bracket that holds a module in a vertical plane |
 | `docs/`               | Hardware, serial protocol, first tests on hardware, range characterization |
 
 ## How it works
