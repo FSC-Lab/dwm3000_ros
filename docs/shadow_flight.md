@@ -118,16 +118,24 @@ The pilot flies in a manual or a position mode for the full flight.
 ## After the flight
 
 - Copy the bag, the ULog and the notes together.
-- Ranges against the log of the autopilot, in some minutes:
+- Ranges against the motion of the vehicle, in some minutes. The recorded
+  topics of the autopilot have the clock of the ranges:
 
   ```sh
-  ros2 run dwm3000_ros bag_to_csv.py shadow_<time>
-  uv run dwm3000_ros/scripts/flight_analysis.py shadow_<time>.csv <log>.ulg \
-    --ground-offset <north> <east> <down> --plot shadow.png
+  ros2 run dwm3000_ros bag_to_csv.py <dir>/bag --motion
+  uv run dwm3000_ros/scripts/flight_analysis.py <dir>/bag.csv --motion <dir>/bag \
+    --survey <start> <end> --survey-offset <forward> <right> <down> --plot flight.png
   ```
 
-  `--ground-offset` is the position of the ground antenna from the vehicle at
-  rest before the take-off. Without it, the script estimates the position.
+  `--survey` is the time of the rest at the ground module, in seconds from
+  the first range. `--survey-offset` is the position of the ground antenna
+  from the flight controller during that rest, in the body frame of the
+  autopilot (forward, right, down). `--lever` is the position of the vehicle
+  antenna in the same frame. With two tags, use `--pair` for each pair of
+  modules. The script gives the range bias against the surveyed position,
+  the noise, the outliers, the success rate against distance and elevation,
+  and, if the flight has fast passes, the delay of the range stamps. A ULog
+  in place of `--motion` also works, but its clock is not that of the ranges.
 - The colosys estimator runs on the bag offline. Its results are: the error
   of the relative position against the GNSS, the time to the first ready
   state, and the reaction to the two stops of the ranging.

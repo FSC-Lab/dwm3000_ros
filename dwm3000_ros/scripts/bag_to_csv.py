@@ -73,6 +73,52 @@ def read_ranges(bag, topic):
         yield deserialize_message(data, msg_type)
 
 
+def write_motion(bag, prefix):
+    """Writes the position and the attitude of the vehicle from the bag.
+
+    The files are <prefix>_position.csv and <prefix>_attitude.csv, the input
+    of `flight_analysis.py --motion`. `time` is the time of the autopilot
+    sample and `receive_time` the time of the recording, the two in seconds.
+    """
+    reader = rosbag2_py.SequentialReader()
+    reader.open(
+        rosbag2_py.StorageOptions(uri=bag, storage_id=""),
+        rosbag2_py.ConverterOptions("", ""),
+    )
+    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
+    wanted = {}
+    for name in types:
+        if name.endswith("/vehicle_local_position"):
+            wanted[name] = "position"
+        elif name.endswith("/vehicle_attitude"):
+            wanted[name] = "attitude"
+    if set(wanted.values()) != {"position", "attitude"}:
+        raise SystemExit(f"{bag} has no vehicle_local_position and vehicle_attitude topics")
+    files = {
+        "position": open(prefix + "_position.csv", "w", newline=""),
+        "attitude": open(prefix + "_attitude.csv", "w", newline=""),
+    }
+    writers = {kind: csv.writer(file) for kind, file in files.items()}
+    writers["position"].writerow(["time", "receive_time", "x", "y", "z", "vx", "vy", "vz", "heading"])
+    writers["attitude"].writerow(["time", "receive_time", "qw", "qx", "qy", "qz"])
+    counts = {"position": 0, "attitude": 0}
+    reader.set_filter(rosbag2_py.StorageFilter(topics=list(wanted)))
+    while reader.has_next():
+        topic, data, receive_ns = reader.read_next()
+        msg = deserialize_message(data, get_message(types[topic]))
+        micros = getattr(msg, "timestamp_sample", 0) or msg.timestamp
+        head = [f"{micros * 1e-6:.6f}", f"{receive_ns * 1e-9:.6f}"]
+        kind = wanted[topic]
+        if kind == "position":
+            writers[kind].writerow(head + [msg.x, msg.y, msg.z, msg.vx, msg.vy, msg.vz, msg.heading])
+        else:
+            writers[kind].writerow(head + [msg.q[0], msg.q[1], msg.q[2], msg.q[3]])
+        counts[kind] += 1
+    for file in files.values():
+        file.close()
+    print(f"motion: {counts['position']} positions, {counts['attitude']} attitudes -> {prefix}_position.csv, {prefix}_attitude.csv")
+
+
 def autocorrelation(values, lag):
     """Correlation between the values and the values `lag` samples later."""
     if len(values) <= lag + 1:
@@ -157,9 +203,18 @@ def main():
         "--start", type=float, help="start of the selection [s from the first range]"
     )
     parser.add_argument("--end", type=float, help="end of the selection [s from the first range]")
+    parser.add_argument(
+        "--motion",
+        action="store_true",
+        help="write also the position and the attitude of the vehicle from the "
+        "autopilot topics of the bag, for flight_analysis.py",
+    )
     args = parser.parse_args()
     bag = args.bag.rstrip("/")
     output = args.output or bag + ".csv"
+
+    if args.motion:
+        write_motion(bag, bag)
 
     rows = []
     first = None
