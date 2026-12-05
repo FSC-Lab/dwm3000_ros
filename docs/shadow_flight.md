@@ -122,9 +122,17 @@ The pilot flies in a manual or a position mode for the full flight.
   topics of the autopilot have the clock of the ranges:
 
   ```sh
-  ros2 run dwm3000_ros bag_to_csv.py <dir>/bag --motion
-  uv run dwm3000_ros/scripts/flight_analysis.py <dir>/bag.csv --motion <dir>/bag \
+  uv run dwm3000_ros/scripts/flight_analysis.py --bag <dir>/bag \
     --survey <start> <end> --survey-offset <forward> <right> <down> --plot flight.png
+  ```
+
+  This reads an MCAP recording directly, on any computer, without ROS. If the
+  recording is not MCAP, write CSV files on a computer that has ROS and
+  `px4_msgs`, and use them:
+
+  ```sh
+  ros2 run dwm3000_ros bag_to_csv.py <dir>/bag --motion
+  uv run dwm3000_ros/scripts/flight_analysis.py <dir>/bag.csv --motion <dir>/bag ...
   ```
 
   `--survey` is the time of the rest at the ground module, in seconds from

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["numpy", "scipy", "pyulog", "matplotlib"]
+# dependencies = ["numpy", "scipy", "pyulog", "matplotlib", "mcap", "mcap-ros2-support"]
 # ///
 """Compares the ranges of a flight with the log of the autopilot (PX4 ULog).
 
@@ -10,8 +10,13 @@ motion of the vehicle: the ULog of the flight, or the files that
 `bag_to_csv.py --motion` writes from the recorded autopilot topics. Run it
 with uv, which installs the Python packages:
 
+    uv run flight_analysis.py --bag flight_a/bag --survey 5 35 --plot flight.png
     uv run flight_analysis.py flight.csv log.ulg --plot flight.png
     uv run flight_analysis.py bag.csv --motion bag --survey 5 35 --plot flight.png
+
+`--bag` reads an MCAP recording of `record_shadow.sh` directly: the ranges and
+the recorded position and attitude of the autopilot. It needs no ROS and no
+message packages.
 
 With the recorded topics, the ranges and the motion have the same clock, thus
 the time offset dt of the fit is the delay of the range stamps.
@@ -63,6 +68,67 @@ def load_ranges(path):
     return {name: np.array([float(r[name]) for r in rows]) for name in rows[0]}
 
 
+def read_mcap(path):
+    """Reads the ranges and the motion from an MCAP recording.
+
+    Returns (ranges, position, attitude): dictionaries of arrays with the
+    columns of the CSV files of bag_to_csv.py.
+    """
+    import glob
+    import os
+
+    from mcap_ros2.reader import read_ros2_messages
+
+    files = sorted(glob.glob(os.path.join(path, "*.mcap"))) if os.path.isdir(path) else [path]
+    if not files:
+        sys.exit(f"{path} has no MCAP file. For a different storage, use bag_to_csv.py --motion")
+    ranges, position, attitude = [], [], []
+
+    def seconds(stamp):
+        return stamp.sec + stamp.nanosec * 1e-9
+
+    for file in files:
+        for m in read_ros2_messages(file):
+            topic, msg = m.channel.topic, m.ros_msg
+            if topic.endswith("/range_detail"):
+                ranges.append(
+                    (
+                        seconds(msg.header.stamp),
+                        seconds(msg.receive_stamp),
+                        msg.request_id,
+                        msg.initiator_address,
+                        msg.responder_address,
+                        msg.raw_range,
+                        msg.first_path_power,
+                    )
+                )
+            elif topic.endswith("/vehicle_local_position"):
+                micros = msg.timestamp_sample or msg.timestamp
+                position.append(
+                    (micros * 1e-6, m.log_time_ns * 1e-9, msg.x, msg.y, msg.z, msg.vx, msg.vy, msg.vz)
+                )
+            elif topic.endswith("/vehicle_attitude"):
+                micros = msg.timestamp_sample or msg.timestamp
+                attitude.append((micros * 1e-6, m.log_time_ns * 1e-9, *msg.q))
+    if not ranges:
+        sys.exit(f"{path} has no range_detail topic")
+    if not position or not attitude:
+        sys.exit(f"{path} has no vehicle_local_position and vehicle_attitude topics")
+
+    def columns(rows, names):
+        array = np.array(rows, float)
+        return {name: array[:, i] for i, name in enumerate(names)}
+
+    return (
+        columns(
+            ranges,
+            ["stamp", "receive_stamp", "request_id", "initiator_address", "responder_address", "raw_range", "first_path_power"],
+        ),
+        columns(position, ["time", "receive_time", "x", "y", "z", "vx", "vy", "vz"]),
+        columns(attitude, ["time", "receive_time", "qw", "qx", "qy", "qz"]),
+    )
+
+
 class Flight:
     """The motion of the vehicle, on the time base of the ranges."""
 
@@ -79,6 +145,11 @@ class Flight:
         """Reads <prefix>_position.csv and <prefix>_attitude.csv."""
         p = np.genfromtxt(prefix + "_position.csv", delimiter=",", names=True)
         a = np.genfromtxt(prefix + "_attitude.csv", delimiter=",", names=True)
+        return cls.from_columns(p, a, t0, lever)
+
+    @classmethod
+    def from_columns(cls, p, a, t0, lever):
+        """The motion from position and attitude columns in one clock."""
 
         def time_of(d):
             # The time of the autopilot is used if it is the clock of the
@@ -242,7 +313,12 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("ranges", help="CSV file of bag_to_csv.py")
+    parser.add_argument("ranges", nargs="?", help="CSV file of bag_to_csv.py")
+    parser.add_argument(
+        "--bag",
+        help="MCAP recording (directory or file) with the ranges and the autopilot "
+        "topics; in place of the CSV file and of --motion",
+    )
     parser.add_argument("ulog", nargs="?", help="ULog of the vehicle")
     parser.add_argument(
         "--motion",
@@ -294,7 +370,17 @@ def main():
     parser.add_argument("--output", help="CSV file of the residuals (default: <ranges>_residuals.csv)")
     args = parser.parse_args()
 
-    data = load_ranges(args.ranges)
+    bag_motion = None
+    if args.bag:
+        if args.ranges or args.ulog or args.motion:
+            sys.exit("give --bag alone, without a CSV file, a ULog or --motion")
+        data, *bag_motion = read_mcap(args.bag)
+        args.motion = args.bag
+        args.ranges = args.bag.rstrip("/") + ".csv"
+    elif not args.ranges:
+        sys.exit("give the CSV file of the ranges, or --bag")
+    else:
+        data = load_ranges(args.ranges)
     if args.pair:
         pair = [int(a, 0) for a in args.pair]
         keep = (data["initiator_address"] == pair[0]) & (data["responder_address"] == pair[1])
@@ -305,7 +391,9 @@ def main():
     t0 = data["stamp"][0]
     if (args.motion is None) == (args.ulog is None):
         sys.exit("give the ULog or --motion, not the two")
-    if args.motion:
+    if bag_motion:
+        flight = Flight.from_columns(*bag_motion, t0, args.lever)
+    elif args.motion:
         flight = Flight.from_csv(args.motion, t0, args.lever)
     else:
         flight = Flight.from_ulog(args.ulog, t0, args.lever)
