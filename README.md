@@ -85,6 +85,7 @@ gives the procedure to record ranges with it.
 | `rate`                  | `20.0`             | Exchanges each second, for all pairs together                    |
 | `double_sided`          | `true`             | Double-sided two-way ranging; `false` is single-sided            |
 | `range_variance`        | `0.0`              | Value of `variance` in `uwb/range` [m^2]; 0 is "not known"       |
+| `publish_as_peer`       | `false`            | Publish each range on `uwb/range` as the measurement of the peer vehicle |
 | `min_range`             | `-2.0`             | A reported range below this value is not published [m]           |
 | `max_range`             | `200.0`            | A reported range above this value is not published [m]           |
 | `request_timeout`       | `0.09`             | Time to wait for the report of a request before the next request [s] |

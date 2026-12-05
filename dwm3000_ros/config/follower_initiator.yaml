@@ -1,0 +1,20 @@
+# The driver runs on the follower (vehicle 1) and its module starts the
+# exchanges, but the ranges are published as the measurements of the leader
+# (vehicle 0): initiator 0, peer 1. Use this when the estimator and the
+# autopilot topics are on the follower computer, so that all stamps are in one
+# clock. 16 = 0x10 is the module of the leader, 32 = 0x20 that of the
+# follower.
+/**:
+  ros__parameters:
+    vehicle_id: 1
+    ports: ["/dev/ttyUSB0"]
+    baud: 115200
+    peer_ids: [0]
+    publish_as_peer: true
+    rate: 20.0
+    double_sided: true
+    modules:
+      addresses: [16, 32]
+      vehicle_ids: [0, 1]
+      tag_indices: [0, 0]
+      range_offsets: [0.0, 0.0]

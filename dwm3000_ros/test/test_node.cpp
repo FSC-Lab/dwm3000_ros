@@ -280,6 +280,30 @@ TEST_F(NodeTest, ModuleThatStopsIsReported) {
             DiagnosticStatus::OK);
 }
 
+TEST_F(NodeTest, RangeIsPublishedAsTheMeasurementOfThePeer) {
+  FakeDevice a(FakeOptions(0x11));
+  start({a.path()}, {{"publish_as_peer", true}});
+  spinFor(800ms);
+
+  ASSERT_GT(ranges_.size(), 10u);
+  ASSERT_EQ(details_.size(), ranges_.size());
+  for (std::size_t k = 0; k < ranges_.size(); ++k) {
+    const Range& r = ranges_[k];
+    const RangeDetail& d = details_[k];
+    // Module 0x11 is tag 1 of vehicle 0; its peers are the tags of vehicle 1.
+    EXPECT_EQ(r.initiator, 1);
+    EXPECT_EQ(r.peer, 0);
+    EXPECT_EQ(r.tag_j, 1);
+    EXPECT_EQ(r.tag_i, d.responder_address - 0x20);
+    // The details keep the modules as they did the exchange.
+    EXPECT_EQ(d.initiator, 0);
+    EXPECT_EQ(d.peer, 1);
+    EXPECT_EQ(d.tag_i, 1);
+    EXPECT_EQ(d.initiator_address, 0x11);
+    EXPECT_EQ(r.range, d.range);
+  }
+}
+
 TEST_F(NodeTest, ModuleOfADifferentVehicleIsNotUsed) {
   FakeDevice a(FakeOptions(0x20));
   FakeDevice b(FakeOptions(0x77));

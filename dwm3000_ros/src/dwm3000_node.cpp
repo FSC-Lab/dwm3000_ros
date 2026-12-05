@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace dwm3000 {
 
@@ -69,6 +70,7 @@ Dwm3000Node::Dwm3000Node(const rclcpp::NodeOptions& options)
   const double rate = declare_parameter("rate", 20.0);
   double_sided_ = declare_parameter("double_sided", true);
   range_variance_ = declare_parameter("range_variance", 0.0);
+  publish_as_peer_ = declare_parameter("publish_as_peer", false);
   min_range_ = declare_parameter("min_range", -2.0);
   max_range_ = declare_parameter("max_range", 200.0);
   request_timeout_ =
@@ -356,6 +358,13 @@ void Dwm3000Node::onReport(std::size_t index, const RangeReport& report,
   range.tag_j = static_cast<std::uint8_t>(peer.tag);
   range.range = report.range - self.range_offset - peer.range_offset;
   range.variance = range_variance_;
+  if (publish_as_peer_) {
+    // The range is the same in the two directions. The consumer accepts
+    // only ranges that its leader started, thus a node on the other vehicle
+    // gives the range as the measurement of the peer.
+    std::swap(range.initiator, range.peer);
+    std::swap(range.tag_i, range.tag_j);
+  }
   range_pub_->publish(range);
 
   dwm3000_msgs::msg::RangeDetail detail;
@@ -365,10 +374,10 @@ void Dwm3000Node::onReport(std::size_t index, const RangeReport& report,
   detail.request_id = report.request_id;
   detail.initiator_address = *port.address;
   detail.responder_address = remote->first;
-  detail.initiator = range.initiator;
-  detail.peer = range.peer;
-  detail.tag_i = range.tag_i;
-  detail.tag_j = range.tag_j;
+  detail.initiator = static_cast<std::uint8_t>(self.vehicle);
+  detail.peer = static_cast<std::uint8_t>(peer.vehicle);
+  detail.tag_i = static_cast<std::uint8_t>(self.tag);
+  detail.tag_j = static_cast<std::uint8_t>(peer.tag);
   detail.double_sided = report.double_sided;
   detail.raw_range = report.range;
   detail.range = range.range;

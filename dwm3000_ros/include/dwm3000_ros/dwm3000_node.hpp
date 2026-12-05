@@ -119,6 +119,7 @@ class Dwm3000Node : public rclcpp::Node {
   int baud_ = 115200;
   bool double_sided_ = true;
   double range_variance_ = 0.0;
+  bool publish_as_peer_ = false;
   double min_range_ = -2.0;
   double max_range_ = 200.0;
   std::chrono::steady_clock::duration request_timeout_{};
