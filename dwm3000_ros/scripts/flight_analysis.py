@@ -281,14 +281,26 @@ def time_offset(flight, t, r, p, step=0.002, span=0.5):
 
     def fast_sd(shift):
         res = r - np.linalg.norm(flight.antenna(t + shift) - p, axis=1)
-        fast = res - np.convolve(res, kernel, mode="same")
-        return robust_sd(fast[window:-window])
+        fast = (res - np.convolve(res, kernel, mode="same"))[window:-window]
+        # The standard deviation without the outliers. The median absolute
+        # deviation is not used here: its smallest value is not at the true
+        # shift when the error of a wrong shift is not Gaussian.
+        keep = np.abs(fast - np.median(fast)) < OUTLIER_SIGMAS * robust_sd(fast)
+        return fast[keep].std()
 
     shifts = np.arange(-span, span + step / 2, step)
     sd = np.array([fast_sd(shift) for shift in shifts])
     best = int(np.argmin(sd))
     away = sd[np.abs(shifts - shifts[best]) >= 0.05]
-    return shifts[best], (away.min() / sd[best] - 1.0) if len(away) and sd[best] > 0 else 0.0
+    sharpness = (away.min() / sd[best] - 1.0) if len(away) and sd[best] > 0 else 0.0
+    # A parabola through the points near the smallest value gives the shift
+    # between two steps.
+    lo, hi = max(best - 10, 0), min(best + 11, len(shifts))
+    if hi - lo >= 5:
+        a2, a1, _ = np.polyfit(shifts[lo:hi], sd[lo:hi] ** 2, 2)
+        if a2 > 0:
+            return float(np.clip(-a1 / (2 * a2), shifts[lo], shifts[hi - 1])), sharpness
+    return shifts[best], sharpness
 
 
 def table(title, edges, key, sent_key, ok, detrended, residual, outlier, power):
@@ -366,6 +378,13 @@ def main():
         help="ground antenna from the origin of the vehicle at rest before the "
         "take-off: north, east, down [m]. Without it the position is fitted",
     )
+    parser.add_argument(
+        "--ground",
+        nargs=3,
+        type=float,
+        metavar=("N", "E", "D"),
+        help="ground antenna in the local frame of the autopilot: north, east, down [m]",
+    )
     parser.add_argument("--plot", help="PNG file for the figures")
     parser.add_argument("--output", help="CSV file of the residuals (default: <ranges>_residuals.csv)")
     args = parser.parse_args()
@@ -409,6 +428,10 @@ def main():
 
     rest = flight.origin_at_rest()
     ground = rest + np.asarray(args.ground_offset) if args.ground_offset else None
+    if args.ground:
+        if args.ground_offset or args.survey:
+            sys.exit("give one of --ground, --ground-offset and --survey")
+        ground = np.asarray(args.ground)
     if args.survey:
         if args.ground_offset:
             sys.exit("give --survey or --ground-offset, not the two")
