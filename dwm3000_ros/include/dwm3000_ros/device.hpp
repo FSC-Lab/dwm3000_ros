@@ -43,6 +43,10 @@ class Device {
   Device(const Device&) = delete;
   Device& operator=(const Device&) = delete;
 
+  // Stops the thread. No callback runs after the return of this function.
+  // Call it before the objects that the callbacks use go away.
+  void stop();
+
   // Sends one frame. Returns false if the port is not open or the write
   // failed. Any thread can call this function.
   bool send(std::span<const std::uint8_t> frame);

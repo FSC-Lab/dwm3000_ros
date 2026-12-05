@@ -377,6 +377,35 @@ TEST_F(NodeTest, ContinuesWithOneModuleAndRecoversWhenTheOtherReturns) {
   EXPECT_EQ(tags.size(), 2u);
 }
 
+TEST(NodeShutdown, NodeStopsWhileReportsArrive) {
+  rclcpp::init(0, nullptr);
+  auto opts = FakeOptions(0x10);
+  opts.latency = 0.0;
+  FakeDevice a(opts);
+  for (int i = 0; i < 40; ++i) {
+    auto node = std::make_shared<dwm3000::Dwm3000Node>(
+        rclcpp::NodeOptions().parameter_overrides(
+            {{"vehicle_id", 0},
+             {"ports", std::vector<std::string>{a.path()}},
+             {"peer_ids", std::vector<std::int64_t>{1}},
+             {"rate", 1000.0},
+             {"request_timeout", 0.002},
+             {"modules.addresses", std::vector<std::int64_t>{0x10, 0x20}},
+             {"modules.vehicle_ids", std::vector<std::int64_t>{0, 1}},
+             {"modules.tag_indices", std::vector<std::int64_t>{0, 0}}}));
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    const auto end = std::chrono::steady_clock::now() + 60ms + 3ms * (i % 7);
+    while (std::chrono::steady_clock::now() < end) {
+      executor.spin_some(2ms);
+    }
+    executor.remove_node(node);
+    node.reset();
+  }
+  EXPECT_GT(a.requests(), 100u);
+  rclcpp::shutdown();
+}
+
 TEST(NodeParameters, TableWithDifferentLengthsIsRefused) {
   rclcpp::init(0, nullptr);
   EXPECT_THROW(

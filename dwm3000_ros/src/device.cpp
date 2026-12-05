@@ -15,13 +15,17 @@ Device::Device(Options opts, Callbacks cbs)
       cbs_(std::move(cbs)),
       thread_([this] { run(); }) {}
 
-Device::~Device() {
+Device::~Device() { stop(); }
+
+void Device::stop() {
   {
     const std::lock_guard lock(stop_mutex_);
     stop_ = true;
   }
   stop_cv_.notify_all();
-  thread_.join();
+  if (thread_.joinable()) {
+    thread_.join();
+  }
 }
 
 bool Device::send(std::span<const std::uint8_t> frame) {

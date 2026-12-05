@@ -158,9 +158,10 @@ Dwm3000Node::Dwm3000Node(const rclcpp::NodeOptions& options)
 Dwm3000Node::~Dwm3000Node() {
   timer_.reset();
   report_timer_.reset();
-  // The device threads use this object; stop them before the members go.
+  // The device threads use this object, and their callbacks use the
+  // devices; stop all threads before a member goes.
   for (Port& port : ports_) {
-    port.device.reset();
+    port.device->stop();
   }
 }
 

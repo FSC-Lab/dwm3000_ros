@@ -21,6 +21,20 @@ of the autopilot in one clock.
 
 ## Checks on the vehicle computer, on the ground
 
+`record_shadow.sh` does the checks 1 to 4 and starts the driver and the
+recorder. It does not record if a necessary check fails:
+
+```sh
+ros2 run dwm3000_ros record_shadow.sh trial --checks-only
+ros2 run dwm3000_ros record_shadow.sh flight_a
+```
+
+`--config` selects a different parameter file (two tags), `--ports` the serial
+ports, and `--help` gives all options. The script puts the recording, the log
+of the driver, the results of the checks and the state of the clock in
+`~/uwb_data/<date>/<name>`. Stop it with Ctrl-C. The checks by hand are:
+
+
 1. The topics of the autopilot exist and have messages:
 
    ```sh
